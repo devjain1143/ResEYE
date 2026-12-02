@@ -213,4 +213,45 @@ export async function initSchema() {
       CREATE INDEX IF NOT EXISTS idx_feedback_corrections_time ON feedback_corrections(created_at);
     `).catch(() => {});
   }
+
+  // Illusion tables and Role enum extension
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS illusion_entries (
+      scholar_no            VARCHAR(50) PRIMARY KEY,
+      fake_name             TEXT,
+      degree                TEXT,
+      specialization        TEXT,
+      spi_sem_1             REAL,
+      spi_sem_2             REAL,
+      spi_sem_3             REAL,
+      spi_sem_4             REAL,
+      spi_sem_5             REAL,
+      spi_sem_6             REAL,
+      spi_sem_7             REAL,
+      spi_sem_8             REAL,
+      result_sem_1          TEXT,
+      result_sem_2          TEXT,
+      result_sem_3          TEXT,
+      result_sem_4          TEXT,
+      result_sem_5          TEXT,
+      result_sem_6          TEXT,
+      result_sem_7          TEXT,
+      result_sem_8          TEXT,
+      cpi_final             REAL,
+      added_by_web_user_id  TEXT,
+      note                  TEXT,
+      updated_at            TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS illusion_bot_users (
+      user_id    BIGINT PRIMARY KEY,
+      added_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  try {
+    await db.query(`ALTER TYPE auth."Role" ADD VALUE IF NOT EXISTS 'ILLUSION'`);
+  } catch (err) {
+    console.warn('[DB] Role enum ILLUSION notice:', err.message);
+  }
 }

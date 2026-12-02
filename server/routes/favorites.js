@@ -6,6 +6,7 @@ import { getByScholarNo, isSpecialScholar } from '../core/query.js';
 import { getRegistrationByScholarNo } from '../core/registration.js';
 import { serializeStudent } from '../services/studentService.js';
 import { alertService } from '../services/alertService.js';
+import { illusionService } from '../services/illusionService.js';
 import { audit } from '../services/auditService.js';
 
 const router = Router();
@@ -70,7 +71,8 @@ router.get('/', async (req, res, next) => {
     `;
     const result = await db.query(query, [req.user.id]);
 
-    const formatted = result.rows.map(row => ({
+    const overlaidRows = await illusionService.applyToSearchResults(result.rows, req.user);
+    const formatted = overlaidRows.map(row => ({
       ...formatStudentPayload(row, req.user.role),
       pinnedAt: row.pinned_at
     }));

@@ -16,6 +16,7 @@ import exportRoutes from './export.js';
 import nlqDebugRoutes from './nlqDebug.js';
 import settingsRoutes from './settings.js';
 import auditRoutes from './audit.js';
+import illusionRoutes from './illusion.js';
 
 const router = Router();
 
@@ -37,5 +38,6 @@ router.use('/export', exportRoutes);
 router.use('/nlq-debug', nlqDebugRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/audit', auditRoutes);
+router.use('/illusion', illusionRoutes);
 
 export default router;

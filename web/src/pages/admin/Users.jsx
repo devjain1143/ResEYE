@@ -78,8 +78,8 @@ export default function Users({ user: currentUser }) {
     }
   };
 
-  const handleRoleToggle = async (targetUser) => {
-    const newRole = targetUser.role === 'ADMIN' ? 'USER' : 'ADMIN';
+  const handleRoleChange = async (targetUser, newRole) => {
+    if (!newRole || newRole === targetUser.role) return;
     if (!window.confirm(`CONFIRM ROLE CHANGE: SET ${targetUser.email} TO ${newRole}?`)) {
       return;
     }
@@ -241,6 +241,8 @@ export default function Users({ user: currentUser }) {
                       className={`px-1.5 py-0.5 border text-[13px] font-bold ${
                         u.role === 'ADMIN'
                           ? 'border-white bg-white text-black'
+                          : u.role === 'ILLUSION'
+                          ? 'border-purple-400 text-purple-300 bg-purple-950/40'
                           : 'border-white/30 text-white/70'
                       }`}
                     >
@@ -310,13 +312,16 @@ export default function Users({ user: currentUser }) {
                       </button>
                     )}
 
-                    <button
-                      onClick={() => handleRoleToggle(u)}
-                      className="border border-white/20 px-2 py-1 hover:border-white/60 text-white/50 text-[12px]"
-                      title="Toggle between USER and ADMIN"
+                    <select
+                      value={u.role}
+                      onChange={(e) => handleRoleChange(u, e.target.value)}
+                      className="bg-black border border-white/25 px-2 py-1 text-white/80 text-[12px] font-mono focus:outline-none focus:border-white cursor-pointer"
+                      title="Assign role (USER / ILLUSION / ADMIN)"
                     >
-                      [ ROLE: {u.role === 'ADMIN' ? 'DEMOTE' : 'PROMOTE'} ]
-                    </button>
+                      <option value="USER">ROLE: USER</option>
+                      <option value="ILLUSION">ROLE: ILLUSION</option>
+                      <option value="ADMIN">ROLE: ADMIN</option>
+                    </select>
                   </td>
                 </tr>
               ))}

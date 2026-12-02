@@ -18,6 +18,7 @@ const ADMIN_CHANNELS = [
   { path: '/admin/nlq-debug', ch: 'CH 12', label: 'NLQ-LAB', section: 'DIAGNOSTICS', desc: 'Intent Classifier' },
   { path: '/admin/settings', ch: 'CH 13', label: 'PROTOCOLS', section: 'SYSTEM', desc: 'Security Thresholds' },
   { path: '/admin/audit', ch: 'CH 14', label: 'AUDIT-TRAIL', section: 'SYSTEM', desc: 'Cryptographic Ledger' },
+  { path: '/admin/illusion', ch: 'CH 15', label: 'ILLUSION', section: 'SECURITY', desc: 'Illusion Entries' },
 ];
 
 export default function AdminLayout({ user }) {

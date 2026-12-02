@@ -5,6 +5,7 @@ import { notificationService } from '../../services/notificationService.js';
 import { authenticate } from '../../middleware/authenticate.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { originCheck } from '../../middleware/originCheck.js';
+import { illusionService } from '../../services/illusionService.js';
 
 const router = Router();
 
@@ -75,8 +76,8 @@ router.patch('/:id', async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Invalid user status. Allowed: ACTIVE, PENDING, BLOCKED.' });
     }
 
-    if (role !== undefined && !['USER', 'ADMIN'].includes(role)) {
-      return res.status(400).json({ success: false, message: 'Invalid user role. Allowed: USER, ADMIN.' });
+    if (role !== undefined && !['USER', 'ILLUSION', 'ADMIN'].includes(role)) {
+      return res.status(400).json({ success: false, message: 'Invalid user role. Allowed: USER, ILLUSION, ADMIN.' });
     }
 
     const targetUser = await prisma.user.findUnique({ where: { id } });
@@ -92,7 +93,7 @@ router.patch('/:id', async (req, res, next) => {
     }
 
     // Guardrail: Last ADMIN check
-    if (targetUser.role === 'ADMIN' && (role === 'USER' || status === 'BLOCKED')) {
+    if (targetUser.role === 'ADMIN' && ((role && role !== 'ADMIN') || status === 'BLOCKED')) {
       const adminCount = await prisma.user.count({ where: { role: 'ADMIN', status: 'ACTIVE' } });
       if (adminCount <= 1) {
         return res.status(400).json({ success: false, message: 'Cannot demote or block the sole active administrator.' });
@@ -134,6 +135,10 @@ router.patch('/:id', async (req, res, next) => {
         blockedReason: true
       }
     });
+
+    if (role) {
+      illusionService.syncWebUserRole(id, updated.role);
+    }
 
     await audit(req, auditAction, id, {
       previous: { role: targetUser.role, status: targetUser.status },

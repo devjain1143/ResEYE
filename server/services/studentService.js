@@ -9,6 +9,7 @@ export function serializeStudent(student, user) {
 }
 import { settingsService } from './settingsService.js';
 import { alertService } from './alertService.js';
+import { illusionService } from './illusionService.js';
 
 // In-memory sliding tracker for enumeration detection
 // userId -> Array<{ scholarNo: string, timestamp: number, found: boolean }>
@@ -161,11 +162,14 @@ export const studentService = {
     // 4. Log search history
     await logSearch({ user, webUserId: user.id, student });
 
+    // Apply illusion overlay if user is an illusioned user and scholar is in RAM list
+    const effectiveStudent = await illusionService.applyToStudentRow(student, user);
+
     // 5. Structure student scorecard
     const semesters = [];
     for (let i = 1; i <= 8; i++) {
-      const spi = student[`spi_sem_${i}`];
-      const rawResult = student[`result_sem_${i}`];
+      const spi = effectiveStudent[`spi_sem_${i}`];
+      const rawResult = effectiveStudent[`result_sem_${i}`];
       if (spi !== null && spi !== undefined || rawResult) {
         const cleanResult = (rawResult || '').replace(/\r?\n|\r/g, ' ').replace(/\s+/g, ' ').trim();
         const failedSubjects = extractFailedSubjects(cleanResult);
@@ -199,12 +203,12 @@ export const studentService = {
     }
 
     return serializeStudent({
-      scholarNo: student.scholar_no,
-      name: student.name,
-      degree: student.degree || 'B.Tech',
-      branch: student.specialization || 'N/A',
+      scholarNo: effectiveStudent.scholar_no,
+      name: effectiveStudent.name,
+      degree: effectiveStudent.degree || 'B.Tech',
+      branch: effectiveStudent.specialization || 'N/A',
       semesters,
-      cpi: student.cpi_final !== null && student.cpi_final !== undefined ? parseFloat(student.cpi_final) : null,
+      cpi: effectiveStudent.cpi_final !== null && effectiveStudent.cpi_final !== undefined ? parseFloat(effectiveStudent.cpi_final) : null,
       registration: registrationData
     }, user);
   },
@@ -266,7 +270,7 @@ export const studentService = {
       page: pageNum,
       pageSize: limit,
       total: result.total,
-      results: result.results,
+      results: await illusionService.applyToSearchResults(result.results, user),
       studentCard
     };
   }

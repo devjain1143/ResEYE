@@ -1,29 +1,30 @@
-require('dotenv').config();
+require('dotenv').config({ override: true });
 const dns = require('dns');
 if (dns.setDefaultResultOrder) {
   dns.setDefaultResultOrder('ipv4first');
 }
 const { Telegraf, Markup } = require('telegraf');
 const express = require('express');
-const { initSchema } = require('./db');
+const { initSchema, setDbGetter } = require('./db');
 const { getByScholarNo, searchByName, searchUnifiedStudents, getByCallback, logSearch, getSearchHistory, getAllSearchHistory, getHistoryByFilter, getHistoryByScholarNo, getHistoryByUserId, getAiHistoryByFilter, getAiHistoryByUserId, getUnratedAiQueries, getAiQueryById, rateAiQuery, addFeedbackCorrection } = require('./query');
 const { formatStudent, formatRegistrationOnly, escape } = require('./formatter');
-const { isScholarNumber, isAllowed, checkRateLimit, getWhitelist, addToWhitelist, removeFromWhitelist, isSpecialScholar, addSpecialScholar, removeSpecialScholar, getSpecialScholars } = require('./utils');
-const { getRegistrationByScholarNo, searchRegistrationByName, loadRegistrationData } = require('./registration');
+const { isScholarNumber, isAllowed, checkRateLimit, getWhitelist, addToWhitelist, removeFromWhitelist, isSpecialScholar, addSpecialScholar, removeSpecialScholar, getSpecialScholars, loadSpecialScholarsCache } = require('./utils');
+const { getRegistrationByScholarNo, searchRegistrationByName, loadRegistrationData, setRegistrationProvider } = require('./registration');
 const { handleNLQ, handleDebugIntent } = require('../nlq');
 const { getRemainingDailyQueries } = require('../nlq/rateLimiter');
 const { parseCorrectionInput } = require('../nlq/feedbackParser');
+const { loadIllusionCache, isIllusionBotUser, applyIllusionToStudent, applyIllusionToResults, addIllusionBotUser, removeIllusionBotUser, upsertIllusionEntry, removeIllusionEntry, listIllusionEntries, listIllusionBotUsers } = require('./illusion');
 
 // ─────────────────────────────────────────────
 // INIT
 // ─────────────────────────────────────────────
 
-if (!process.env.BOT_TOKEN) {
+if (!process.env.BOT_TOKEN && require.main === module) {
   console.error('[Bot] BOT_TOKEN is not set in .env');
   process.exit(1);
 }
 
-const bot = new Telegraf(process.env.BOT_TOKEN);
+const bot = new Telegraf(process.env.BOT_TOKEN || '0:unused');
 const ADMIN_ID = parseInt(process.env.ADMIN_ID || '0', 10);
 
 bot.catch((err, ctx) => {
@@ -99,6 +100,12 @@ const ADMIN_COMMANDS = [
   { command: 'showspecial', description: 'View tracked scholars' },
   { command: 'special', description: 'Track scholar searches' },
   { command: 'rmspecial', description: 'Untrack scholar' },
+  { command: 'illusion', description: 'Add/update illusion entry' },
+  { command: 'rmillusion', description: 'Remove illusion entry' },
+  { command: 'showillusion', description: 'View illusion entries' },
+  { command: 'illusionuser', description: 'Mark bot user as illusion' },
+  { command: 'rmillusionuser', description: 'Unmark illusion bot user' },
+  { command: 'showillusionusers', description: 'List illusion bot users' },
   { command: 'exportdata', description: 'Export history to Excel' },
   { command: 'reloadreg', description: 'Reload registration data' },
   { command: 'announce', description: 'Broadcast message to users' },
@@ -136,10 +143,10 @@ function getMainMenu(userId) {
         '👥 Whitelisted Users'
       ],
       ['📜 Search History', '⭐ Special Scholars'],
-      ['🤖 AI Search', '📝 AI Feedback'],
-      ['📢 Broadcast Announcement', '📊 Export Data'],
-      ['🔄 Reload Reg Data', '❓ Help & Guide'],
-      ['❌ Hide Menu']
+      ['🎭 Illusion Matrix', '🤖 AI Search'],
+      ['📝 AI Feedback', '📢 Broadcast Announcement'],
+      ['📊 Export Data', '🔄 Reload Reg Data'],
+      ['❓ Help & Guide', '❌ Hide Menu']
     ]).resize();
   }
 
@@ -203,6 +210,12 @@ bot.command('menu', async (ctx) => {
         return ctx.reply(`⚠️ Failed to send menu to user: ${err.message}`);
       }
     }
+  }
+
+  if (isAdmin(ctx.from?.id)) {
+    try {
+      await bot.telegram.setMyCommands(ADMIN_COMMANDS, { scope: { type: 'chat', chat_id: ctx.from.id } });
+    } catch {}
   }
 
   const menu = getMainMenu(ctx.from?.id);
@@ -1044,6 +1057,162 @@ bot.command(['showspecial', 'listspecial'], async (ctx) => {
 });
 
 // ─────────────────────────────────────────────
+// ILLUSION MANAGEMENT COMMANDS (Admin only)
+// ─────────────────────────────────────────────
+
+bot.command('illusionuser', async (ctx) => {
+  if (!isAdmin(ctx.from?.id)) {
+    return ctx.reply('🚫 Unauthorized. This command is for administrators only.');
+  }
+  const arg = ctx.message.text.replace(/^\/illusionuser(@\w+)?\s*/i, '').trim();
+  if (!/^\d+$/.test(arg)) {
+    return ctx.reply('ℹ️ *Usage:* `/illusionuser <telegram_user_id>`\n\n*Example:* `/illusionuser 123456789`', { parse_mode: 'Markdown' });
+  }
+  const added = await addIllusionBotUser(arg);
+  return ctx.reply(
+    added
+      ? `✅ Telegram user \`${arg}\` marked as *ILLUSION* (DB & RAM updated).`
+      : `ℹ️ Telegram user \`${arg}\` is already marked as *ILLUSION*.`,
+    { parse_mode: 'Markdown' }
+  );
+});
+
+bot.command('rmillusionuser', async (ctx) => {
+  if (!isAdmin(ctx.from?.id)) {
+    return ctx.reply('🚫 Unauthorized. This command is for administrators only.');
+  }
+  const arg = ctx.message.text.replace(/^\/rmillusionuser(@\w+)?\s*/i, '').trim();
+  if (!/^\d+$/.test(arg)) {
+    return ctx.reply('ℹ️ *Usage:* `/rmillusionuser <telegram_user_id>`', { parse_mode: 'Markdown' });
+  }
+  const removed = await removeIllusionBotUser(arg);
+  return ctx.reply(
+    removed
+      ? `✅ Telegram user \`${arg}\` removed from *ILLUSION* list.`
+      : `⚠️ Telegram user \`${arg}\` was not in the *ILLUSION* list.`,
+    { parse_mode: 'Markdown' }
+  );
+});
+
+bot.command('showillusionusers', async (ctx) => {
+  if (!isAdmin(ctx.from?.id)) {
+    return ctx.reply('🚫 Unauthorized. This command is for administrators only.');
+  }
+  const users = listIllusionBotUsers();
+  if (users.length === 0) {
+    return ctx.reply('📭 No Telegram users are currently marked as ILLUSION.');
+  }
+  return ctx.reply(
+    `🎭 <b>Illusioned Bot Users (${users.length}):</b>\n\n` +
+    users.map((u, i) => `${i + 1}. <code>${escapeHTML(u)}</code>`).join('\n'),
+    { parse_mode: 'HTML' }
+  );
+});
+
+function parseIllusionInput(raw) {
+  const parts = String(raw || '').match(/(?:[^\s"]+|"[^"]*")+/g) || [];
+  const scholarNo = (parts[0] || '').trim().toUpperCase();
+  if (!scholarNo || scholarNo.includes('=')) {
+    return { error: 'First argument must be the scholar number.' };
+  }
+
+  const payload = { scholarNo };
+  for (const token of parts.slice(1)) {
+    const eqIdx = token.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = token.slice(0, eqIdx).toLowerCase();
+    const val = token.slice(eqIdx + 1).replace(/^"(.*)"$/, '$1');
+
+    if (key === 'name' || key === 'fakename') payload.fakeName = val;
+    else if (key === 'degree') payload.degree = val;
+    else if (key === 'branch' || key === 'spec' || key === 'specialization') payload.specialization = val;
+    else if (key === 'cpi') payload.cpiFinal = val;
+    else if (key === 'note') payload.note = val;
+    else {
+      const semMatch = key.match(/^sem([1-8])$/);
+      if (semMatch) {
+        const sem = semMatch[1];
+        const [spiPart, ...resParts] = val.split(':');
+        if (spiPart !== undefined && spiPart !== '') payload[`spi_sem_${sem}`] = spiPart;
+        if (resParts.length > 0) payload[`result_sem_${sem}`] = resParts.join(':');
+      }
+    }
+  }
+  return { payload };
+}
+
+bot.command('illusion', async (ctx) => {
+  if (!isAdmin(ctx.from?.id)) {
+    return ctx.reply('🚫 Unauthorized. This command is for administrators only.');
+  }
+  const raw = ctx.message.text.replace(/^\/illusion(@\w+)?\s*/i, '').trim();
+  if (!raw) {
+    return ctx.reply(
+      'ℹ️ <b>Usage:</b>\n' +
+      '<code>/illusion &lt;scholar_no&gt; [name="Fake Name"] [cpi=9.2] [degree=B.Tech] [branch=CSE] [sem1=9.1:PASS] [sem2=9.3:PASS] [note="..."]</code>\n\n' +
+      '<b>Example:</b>\n' +
+      '<code>/illusion 25U020130 name="John Doe" cpi=9.25 sem1=9.1:PASS sem2=9.4:PASS</code>',
+      { parse_mode: 'HTML' }
+    );
+  }
+
+  const { payload, error } = parseIllusionInput(raw);
+  if (error) {
+    return ctx.reply(`⚠️ ${error}`);
+  }
+
+  try {
+    const saved = await upsertIllusionEntry(payload);
+    return ctx.reply(
+      `🎭 <b>Illusion Entry Saved (DB &amp; RAM)</b>\n\n` +
+      `• <b>Scholar No:</b> <code>${escapeHTML(saved.scholar_no)}</code>\n` +
+      (saved.fake_name ? `• <b>Fake Name:</b> ${escapeHTML(saved.fake_name)}\n` : '') +
+      (saved.cpi_final !== null && saved.cpi_final !== undefined ? `• <b>CPI:</b> ${saved.cpi_final}\n` : '') +
+      (saved.note ? `• <b>Note:</b> ${escapeHTML(saved.note)}\n` : ''),
+      { parse_mode: 'HTML' }
+    );
+  } catch (err) {
+    return ctx.reply(`⚠️ Failed to save illusion entry: ${err.message}`);
+  }
+});
+
+bot.command('rmillusion', async (ctx) => {
+  if (!isAdmin(ctx.from?.id)) {
+    return ctx.reply('🚫 Unauthorized. This command is for administrators only.');
+  }
+  const scholarNo = ctx.message.text.replace(/^\/rmillusion(@\w+)?\s*/i, '').trim().toUpperCase();
+  if (!scholarNo) {
+    return ctx.reply('ℹ️ *Usage:* `/rmillusion <scholar_number>`', { parse_mode: 'Markdown' });
+  }
+  const removed = await removeIllusionEntry(scholarNo);
+  return ctx.reply(
+    removed
+      ? `✅ Illusion entry \`${scholarNo}\` removed.`
+      : `⚠️ No illusion entry found for \`${scholarNo}\`.`,
+    { parse_mode: 'Markdown' }
+  );
+});
+
+bot.command('showillusion', async (ctx) => {
+  if (!isAdmin(ctx.from?.id)) {
+    return ctx.reply('🚫 Unauthorized. This command is for administrators only.');
+  }
+  const entries = await listIllusionEntries();
+  if (entries.length === 0) {
+    return ctx.reply('📭 No illusion entries are currently configured.');
+  }
+  const lines = entries.slice(0, 40).map((e, i) => {
+    const namePart = e.fake_name ? ` → ${escapeHTML(e.fake_name)}` : '';
+    const cpiPart = e.cpi_final !== null && e.cpi_final !== undefined ? ` (CPI: ${e.cpi_final})` : '';
+    return `${i + 1}. <code>${escapeHTML(e.scholar_no)}</code>${namePart}${cpiPart}`;
+  });
+  return ctx.reply(
+    `🎭 <b>Active Illusion Entries in RAM (${entries.length}):</b>\n\n${lines.join('\n')}`,
+    { parse_mode: 'HTML' }
+  );
+});
+
+// ─────────────────────────────────────────────
 // COMMAND: /reloadreg (Admin only)
 // ─────────────────────────────────────────────
 
@@ -1459,13 +1628,35 @@ bot.on(['user_shared', 'users_shared'], async (ctx) => {
     if (fullName) nameInfo = `\nName: <b>${escapeHTML(fullName)}</b>${usernameStr}`;
   } catch (e) { }
 
+  const state = adminStates.get(userId);
+  if (shared?.request_id === 2 || state?.state === 'AWAITING_ILLUSION_USER') {
+    adminStates.delete(userId);
+    const added = await addIllusionBotUser(targetId);
+    await ctx.reply(
+      added
+        ? `✅ User <code>${targetId}</code>${nameInfo} added to <b>Illusioned Users</b> (DB &amp; RAM)!`
+        : `ℹ️ User <code>${targetId}</code>${nameInfo} is already in <b>Illusioned Users</b>.`,
+      {
+        parse_mode: 'HTML',
+        ...getMainMenu(userId)
+      }
+    );
+    return renderIllusionControlMessage(ctx, false);
+  }
+
   const isWhitelisted = await isAllowed(targetId);
+  const isIllusioned = isIllusionBotUser(targetId);
 
   const buttons = [
     [
       isWhitelisted
         ? Markup.button.callback('➖ Remove from Whitelist', `whitelist_rm:${targetId}`)
         : Markup.button.callback('👥 Add to Whitelist', `whitelist_add:${targetId}`)
+    ],
+    [
+      isIllusioned
+        ? Markup.button.callback('🚫 Remove from Illusion Users', `illusion_rm_user:${targetId}`)
+        : Markup.button.callback('🎭 Add to Illusion Users', `illusion_add_user:${targetId}`)
     ],
     [
       Markup.button.callback('📜 View Search History', `his_usr:${targetId}:1`)
@@ -1478,7 +1669,7 @@ bot.on(['user_shared', 'users_shared'], async (ctx) => {
   return ctx.reply(
     `👤 <b>Shared Profile</b>\n` +
     `User ID: <code>${targetId}</code>${nameInfo}\n` +
-    `Status: ${isWhitelisted ? '✅ Whitelisted' : '❌ Not Whitelisted'}\n\n` +
+    `Status: ${isWhitelisted ? '✅ Whitelisted' : '❌ Not Whitelisted'} | ${isIllusioned ? '🎭 Illusioned' : 'Normal'}\n\n` +
     `Choose an action:`,
     {
       parse_mode: 'HTML',
@@ -1487,12 +1678,89 @@ bot.on(['user_shared', 'users_shared'], async (ctx) => {
   );
 });
 
+bot.on('contact', async (ctx) => {
+  const userId = ctx.from?.id;
+  if (!isAdmin(userId)) return;
+  const state = adminStates.get(userId);
+  if (state?.state !== 'AWAITING_ILLUSION_USER') return;
+
+  const targetId = ctx.message.contact?.user_id;
+  adminStates.delete(userId);
+  if (!targetId) {
+    return ctx.reply('⚠️ That contact does not have a linked Telegram User ID.', getMainMenu(userId));
+  }
+  const added = await addIllusionBotUser(targetId);
+  await ctx.reply(
+    added
+      ? `✅ User <code>${targetId}</code> added to <b>Illusioned Users</b> (DB &amp; RAM)!`
+      : `ℹ️ User <code>${targetId}</code> is already in <b>Illusioned Users</b>.`,
+    { parse_mode: 'HTML', ...getMainMenu(userId) }
+  );
+  return renderIllusionControlMessage(ctx, false);
+});
+
+async function renderIllusionControlMessage(ctx, isEdit = false) {
+  try {
+    const entries = await listIllusionEntries();
+    const users = listIllusionBotUsers();
+
+    let text = `🎭 <b>Illusion Matrix (RAM Cache)</b>\n\n`;
+    text += `• <b>Active Entries:</b> ${entries.length}\n`;
+    if (entries.length > 0) {
+      text += entries.slice(0, 15).map((e) => {
+        const namePart = e.fake_name ? ` → ${escapeHTML(e.fake_name)}` : '';
+        const cpiPart = e.cpi_final !== null && e.cpi_final !== undefined ? ` (CPI: ${e.cpi_final})` : '';
+        return `  ◦ <code>${escapeHTML(e.scholar_no)}</code>${namePart}${cpiPart}`;
+      }).join('\n') + '\n';
+      if (entries.length > 15) text += `  <i>...and ${entries.length - 15} more</i>\n`;
+    }
+    text += `\n• <b>Illusioned Bot Users:</b> ${users.length}\n`;
+    if (users.length > 0) {
+      text += users.slice(0, 15).map((u) => `  ◦ <code>${escapeHTML(u)}</code>`).join('\n') + '\n';
+      if (users.length > 15) text += `  <i>...and ${users.length - 15} more</i>\n`;
+    }
+
+    const inlineButtons = [
+      [
+        Markup.button.callback('➕ Add/Edit Entry', 'illusion_btn_add_entry'),
+        ...(entries.length > 0 ? [Markup.button.callback('➖ Remove Entry', 'illusion_btn_rm_entry_menu')] : [])
+      ],
+      [
+        Markup.button.callback('👤 Add Illusion User', 'illusion_btn_add_user'),
+        ...(users.length > 0 ? [Markup.button.callback('🚫 Remove User', 'illusion_btn_rm_user_menu')] : [])
+      ],
+      [Markup.button.callback('🔄 Refresh', 'illusion_btn_refresh')]
+    ];
+
+    const extra = {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard(inlineButtons)
+    };
+
+    if (isEdit) {
+      return ctx.editMessageText(text, extra).catch(() => { });
+    }
+    return ctx.reply(text, extra);
+  } catch (err) {
+    console.error('[Bot] Error in Illusion Matrix message:', err);
+    return ctx.reply(`⚠️ Failed to load Illusion Matrix: ${err.message}`);
+  }
+}
+
 bot.hears(['⭐ Special Scholars', 'Special Scholars'], async (ctx) => {
   adminStates.delete(ctx.from?.id);
   if (!isAdmin(ctx.from?.id)) {
     return ctx.reply('🚫 Unauthorized. Only administrators can view special scholars.');
   }
   return renderSpecialScholarsMessage(ctx, false);
+});
+
+bot.hears(['🎭 Illusion Matrix', 'Illusion Matrix'], async (ctx) => {
+  adminStates.delete(ctx.from?.id);
+  if (!isAdmin(ctx.from?.id)) {
+    return ctx.reply('🚫 Unauthorized. Only administrators can manage illusion entries.');
+  }
+  return renderIllusionControlMessage(ctx, false);
 });
 
 bot.hears(['👥 Whitelisted Users', 'Whitelisted Users'], async (ctx) => {
@@ -1667,6 +1935,53 @@ bot.on('text', async (ctx) => {
         );
       }
 
+      if (state.state === 'AWAITING_ILLUSION_ENTRY') {
+        adminStates.delete(ctx.from.id);
+        const { payload, error } = parseIllusionInput(input);
+        if (error) {
+          return ctx.reply(`⚠️ ${error}`);
+        }
+        try {
+          const saved = await upsertIllusionEntry(payload);
+          return ctx.reply(
+            `🎭 <b>Illusion Entry Saved (DB &amp; RAM)</b>\n\n` +
+            `• <b>Scholar No:</b> <code>${escapeHTML(saved.scholar_no)}</code>\n` +
+            (saved.fake_name ? `• <b>Fake Name:</b> ${escapeHTML(saved.fake_name)}\n` : '') +
+            (saved.cpi_final !== null && saved.cpi_final !== undefined ? `• <b>CPI:</b> ${saved.cpi_final}\n` : ''),
+            {
+              parse_mode: 'HTML',
+              ...Markup.inlineKeyboard([[Markup.button.callback('🎭 Back to Illusion Matrix', 'illusion_btn_refresh')]])
+            }
+          );
+        } catch (err) {
+          return ctx.reply(`⚠️ Failed to save illusion entry: ${err.message}`);
+        }
+      }
+
+      if (state.state === 'AWAITING_ILLUSION_USER') {
+        if (input === '❌ Cancel') {
+          adminStates.delete(ctx.from.id);
+          return ctx.reply('❌ Action cancelled.', getMainMenu(ctx.from.id));
+        }
+        const forwardedId = ctx.message.forward_from?.id;
+        const targetId = forwardedId ? String(forwardedId) : input;
+        if (!/^\d+$/.test(targetId)) {
+          return ctx.reply('⚠️ Please tap <b>👤 Share Telegram Profile</b>, forward a message from the user, or send a numeric Telegram User ID.', { parse_mode: 'HTML' });
+        }
+        adminStates.delete(ctx.from.id);
+        const added = await addIllusionBotUser(targetId);
+        await ctx.reply(
+          added
+            ? `✅ User <code>${escapeHTML(targetId)}</code> marked as <b>ILLUSION</b> (DB &amp; RAM)!`
+            : `ℹ️ User <code>${escapeHTML(targetId)}</code> is already marked as <b>ILLUSION</b>.`,
+          {
+            parse_mode: 'HTML',
+            ...getMainMenu(ctx.from.id)
+          }
+        );
+        return renderIllusionControlMessage(ctx, false);
+      }
+
       if (state.state === 'AWAITING_ADD_USER') {
         adminStates.delete(ctx.from.id);
         const targetId = parseInt(input, 10);
@@ -1711,6 +2026,7 @@ bot.on('text', async (ctx) => {
     '👥 Whitelisted Users', 'Whitelisted Users',
     '📜 Search History', '📜 History', 'Search History', 'History',
     '⭐ Special Scholars', 'Special Scholars',
+    '🎭 Illusion Matrix', 'Illusion Matrix',
     '📝 AI Feedback', '🎯 AI Feedback', 'AI Feedback', 'Feedback',
     '📢 Broadcast Announcement', '📢 Announce', 'Broadcast Announcement', 'Announce',
     '📊 Export Data', 'Export Data',
@@ -1739,12 +2055,14 @@ bot.on('text', async (ctx) => {
         });
       }
 
-      await logSearch(ctx.from, student);
-      notifyAdminIfSpecial(ctx.from, student);
+      logSearch(ctx.from, student)
+        .then(() => notifyAdminIfSpecial(ctx.from, student))
+        .catch((err) => console.error('[Search] Background log failed:', err.message));
 
       const reg = isAdmin(ctx.from?.id) ? getRegistrationByScholarNo(student.scholar_no) : null;
       const adminKeyboard = isAdmin(ctx.from?.id) ? await getStudentAdminKeyboard(student.scholar_no) : null;
-      return ctx.reply(formatStudent(student, reg), {
+      const displayStudent = await applyIllusionToStudent(student, ctx.from?.id);
+      return ctx.reply(formatStudent(displayStudent, reg), {
         parse_mode: 'MarkdownV2',
         ...(adminKeyboard || {})
       });
@@ -1787,12 +2105,14 @@ bot.on('text', async (ctx) => {
         });
       }
 
-      await logSearch(ctx.from, student);
-      notifyAdminIfSpecial(ctx.from, student);
+      logSearch(ctx.from, student)
+        .then(() => notifyAdminIfSpecial(ctx.from, student))
+        .catch((err) => console.error('[Search] Background log failed:', err.message));
 
       const reg = isUserAdmin ? getRegistrationByScholarNo(student.scholar_no) : null;
       const adminKeyboard = isUserAdmin ? await getStudentAdminKeyboard(student.scholar_no) : null;
-      return ctx.reply(formatStudent(student, reg), {
+      const displayStudent = await applyIllusionToStudent(student, ctx.from?.id);
+      return ctx.reply(formatStudent(displayStudent, reg), {
         parse_mode: 'MarkdownV2',
         ...(adminKeyboard || {})
       });
@@ -1802,7 +2122,8 @@ bot.on('text', async (ctx) => {
     const queryId = saveQuery(input);
 
     // Multiple results → inline keyboard (show first page)
-    const buttons = results.map((s) =>
+    const displayResults = await applyIllusionToResults(results, ctx.from?.id);
+    const buttons = displayResults.map((s) =>
       [Markup.button.callback(
         `${s.name} (${s.scholar_no})`,
         `select:${s.scholar_no}`
@@ -1871,13 +2192,15 @@ bot.on('callback_query', async (ctx) => {
         return ctx.reply('❌ Could not find that student record.');
       }
 
-      await logSearch(ctx.from, student);
-      notifyAdminIfSpecial(ctx.from, student);
+      logSearch(ctx.from, student)
+        .then(() => notifyAdminIfSpecial(ctx.from, student))
+        .catch((err) => console.error('[Search] Background log failed:', err.message));
 
       await ctx.answerCbQuery(); // Dismiss loading spinner on button
       const reg = isAdmin(ctx.from?.id) ? getRegistrationByScholarNo(student.scholar_no) : null;
       const adminKeyboard = isAdmin(ctx.from?.id) ? await getStudentAdminKeyboard(student.scholar_no) : null;
-      await ctx.reply(formatStudent(student, reg), {
+      const displayStudent = await applyIllusionToStudent(student, ctx.from?.id);
+      await ctx.reply(formatStudent(displayStudent, reg), {
         parse_mode: 'MarkdownV2',
         ...(adminKeyboard || {})
       });
@@ -1993,6 +2316,108 @@ bot.on('callback_query', async (ctx) => {
     return ctx.editMessageReplyMarkup(keyboard.reply_markup).catch(() => { });
   }
 
+  // ── Illusion Matrix Callbacks ──
+  if (data === 'illusion_btn_refresh') {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    await ctx.answerCbQuery();
+    return renderIllusionControlMessage(ctx, true);
+  }
+
+  if (data === 'illusion_btn_add_entry') {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    adminStates.set(ctx.from.id, { state: 'AWAITING_ILLUSION_ENTRY' });
+    await ctx.answerCbQuery();
+    return ctx.reply(
+      '🎭 <b>Add / Edit Illusion Entry</b>\n\n' +
+      'Send the scholar number and fields to override:\n' +
+      '<code>&lt;scholar_no&gt; [name="Fake Name"] [cpi=9.2] [degree=B.Tech] [branch=CSE] [sem1=9.1:PASS] [note="..."]</code>\n\n' +
+      '<b>Example:</b>\n<code>25U020130 name="John Doe" cpi=9.25 sem1=9.1:PASS</code>\n\n' +
+      '<i>Tap Cancel below to abort.</i>',
+      {
+        parse_mode: 'HTML',
+        ...Markup.inlineKeyboard([[Markup.button.callback('❌ Cancel', 'action_cancel')]])
+      }
+    );
+  }
+
+  if (data === 'illusion_btn_add_user') {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    adminStates.set(ctx.from.id, { state: 'AWAITING_ILLUSION_USER' });
+    await ctx.answerCbQuery();
+    return ctx.reply(
+      '👤 <b>Add Illusioned User</b>\n\nTap <b>👤 Share Telegram Profile</b> below to pick the user directly (or forward their message / send their numeric ID):',
+      {
+        parse_mode: 'HTML',
+        ...Markup.keyboard([
+          [Markup.button.userRequest('👤 Share Telegram Profile', 2, { user_is_bot: false })],
+          ['❌ Cancel']
+        ]).resize()
+      }
+    );
+  }
+
+  if (data === 'illusion_btn_rm_entry_menu') {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    const entries = await listIllusionEntries();
+    await ctx.answerCbQuery();
+    if (entries.length === 0) {
+      return ctx.editMessageText('📭 No illusion entries to remove.', {
+        ...Markup.inlineKeyboard([[Markup.button.callback('🔙 Back', 'illusion_btn_refresh')]])
+      });
+    }
+    const buttons = entries.slice(0, 30).map((e) => [
+      Markup.button.callback(`❌ Remove ${e.scholar_no}`, `illusion_rm_entry:${e.scholar_no}`)
+    ]);
+    buttons.push([Markup.button.callback('🔙 Back', 'illusion_btn_refresh')]);
+    return ctx.editMessageText('🎭 <b>Select an illusion entry to remove:</b>', {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard(buttons)
+    });
+  }
+
+  if (data === 'illusion_btn_rm_user_menu') {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    const users = listIllusionBotUsers();
+    await ctx.answerCbQuery();
+    if (users.length === 0) {
+      return ctx.editMessageText('📭 No illusioned users to remove.', {
+        ...Markup.inlineKeyboard([[Markup.button.callback('🔙 Back', 'illusion_btn_refresh')]])
+      });
+    }
+    const buttons = users.slice(0, 30).map((u) => [
+      Markup.button.callback(`❌ Remove ${u}`, `illusion_rm_user:${u}`)
+    ]);
+    buttons.push([Markup.button.callback('🔙 Back', 'illusion_btn_refresh')]);
+    return ctx.editMessageText('🎭 <b>Select an illusioned user ID to remove:</b>', {
+      parse_mode: 'HTML',
+      ...Markup.inlineKeyboard(buttons)
+    });
+  }
+
+  if (data.startsWith('illusion_rm_entry:')) {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    const scholarNo = data.replace('illusion_rm_entry:', '').toUpperCase();
+    await removeIllusionEntry(scholarNo);
+    await ctx.answerCbQuery(`Removed ${scholarNo}`);
+    return renderIllusionControlMessage(ctx, true);
+  }
+
+  if (data.startsWith('illusion_add_user:')) {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    const uid = data.replace('illusion_add_user:', '');
+    await addIllusionBotUser(uid);
+    await ctx.answerCbQuery(`User ${uid} marked as ILLUSION`);
+    return renderIllusionControlMessage(ctx, true);
+  }
+
+  if (data.startsWith('illusion_rm_user:')) {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    const uid = data.replace('illusion_rm_user:', '');
+    await removeIllusionBotUser(uid);
+    await ctx.answerCbQuery(`Removed user ${uid}`);
+    return renderIllusionControlMessage(ctx, true);
+  }
+
   // ── Whitelist Callbacks ──
   if (data === 'whitelist_btn_add') {
     if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
@@ -2097,7 +2522,8 @@ bot.on('callback_query', async (ctx) => {
       }
 
       // Build inline buttons for matches
-      const buttons = results.map((s) =>
+      const displayResults = await applyIllusionToResults(results, ctx.from?.id);
+      const buttons = displayResults.map((s) =>
         [Markup.button.callback(
           `${s.name} (${s.scholar_no})`,
           `select:${s.scholar_no}`
@@ -2444,54 +2870,79 @@ bot.on('callback_query', async (ctx) => {
 // LAUNCH & KEEP-ALIVE SERVER
 // ─────────────────────────────────────────────
 
-const app = express();
-const PORT = parseInt(process.env.PORT || '3000', 10);
+function getWebhookPath() {
+  if (!process.env.WEBHOOK_URL) return null;
+  try {
+    const parsed = new URL(process.env.WEBHOOK_URL);
+    return parsed.pathname || '/telegram-webhook';
+  } catch {
+    return '/telegram-webhook';
+  }
+}
 
-app.get('/health', (req, res) => {
-  res.status(200).send('OK');
-});
+function registerBotWebhook(app) {
+  if (!process.env.BOT_TOKEN || !process.env.WEBHOOK_URL || !app) return false;
+  const webhookPath = getWebhookPath();
+  app.use(bot.webhookCallback(webhookPath));
+  console.log(`[Bot] Webhook middleware mounted at ${webhookPath}`);
+  return true;
+}
 
-app.get('/', (req, res) => {
-  res.send('Bot is active.');
-});
+async function startBot({ app = null, getDb = null, registration = null } = {}) {
+  if (!process.env.BOT_TOKEN) {
+    console.warn('[Bot] BOT_TOKEN not set — Telegram bot disabled.');
+    return null;
+  }
 
-// Pre-load registration data into memory cache
-loadRegistrationData();
+  if (getDb) setDbGetter(getDb);
+  if (registration) setRegistrationProvider(registration);
 
-// Initialize database schema, then launch bot & server
-initSchema()
-  .then(() => {
+  const standalone = !app;
+
+  if (standalone) {
+    loadRegistrationData();
+    await initSchema();
     console.log('[Database] PostgreSQL schema initialized successfully.');
+  }
 
-    setupBotCommands();
+  await loadSpecialScholarsCache();
+  await loadIllusionCache();
+  setupBotCommands();
 
-    const launchBot = () => {
-      if (process.env.WEBHOOK_URL) {
-        app.use(bot.webhookCallback('/'));
-        bot.telegram.setWebhook(process.env.WEBHOOK_URL)
-          .then(() => console.log(`[Bot] Webhook set to ${process.env.WEBHOOK_URL}`))
-          .catch((err) => console.error('[Bot] Webhook setup failed:', err));
-      } else {
-        bot.launch()
-          .then(() => console.log('[Bot] Bot launched successfully in polling mode.'))
-          .catch((err) => {
-            console.error('[Bot] Failed to launch polling:', err);
-            console.log('[Bot] Retrying polling launch in 5 seconds...');
-            setTimeout(launchBot, 5000);
-          });
+  const launchBot = () => {
+    if (process.env.WEBHOOK_URL) {
+      if (standalone) {
+        app.use(bot.webhookCallback(getWebhookPath()));
       }
-    };
+      bot.telegram.setWebhook(process.env.WEBHOOK_URL)
+        .then(() => console.log(`[Bot] Webhook set to ${process.env.WEBHOOK_URL}`))
+        .catch((err) => console.error('[Bot] Webhook setup failed:', err));
+    } else {
+      bot.launch()
+        .then(() => console.log('[Bot] Bot launched successfully in polling mode.'))
+        .catch((err) => {
+          console.error('[Bot] Failed to launch polling:', err);
+          console.log('[Bot] Retrying polling launch in 5 seconds...');
+          setTimeout(launchBot, 5000);
+        });
+    }
+  };
+
+  if (standalone) {
+    const serverApp = express();
+    const PORT = parseInt(process.env.PORT || '3000', 10);
+    serverApp.get('/health', (req, res) => res.status(200).send('OK'));
+    serverApp.get('/', (req, res) => res.send('Bot is active.'));
+    app = serverApp;
+
     launchBot();
 
-    app.listen(PORT, () => {
+    serverApp.listen(PORT, () => {
       console.log(`[Server] Web service listening on port ${PORT}`);
-
-      // Spawn Excel import in the background on startup
       try {
         const { fork } = require('child_process');
         const path = require('path');
-        const importProcess = fork(path.join(__dirname, '../scripts/import_excel.js'));
-
+        const importProcess = fork(path.join(__dirname, '../../scripts/import_excel.js'));
         importProcess.on('exit', (code) => {
           console.log(`[Server] Background Excel import finished with exit code ${code}`);
         });
@@ -2499,20 +2950,29 @@ initSchema()
         console.error('[Server] Failed to spawn background Excel import:', err);
       }
     });
-  })
-  .catch((err) => {
+
+    process.on('unhandledRejection', (reason) => {
+      console.error('[Process] Unhandled promise rejection:', reason);
+    });
+    process.on('uncaughtException', (err) => {
+      console.error('[Process] Uncaught exception:', err);
+    });
+  } else {
+    launchBot();
+  }
+
+  // Graceful shutdown
+  process.once('SIGINT', () => bot.stop('SIGINT'));
+  process.once('SIGTERM', () => bot.stop('SIGTERM'));
+
+  return bot;
+}
+
+if (require.main === module) {
+  startBot().catch((err) => {
     console.error('[Database] Critical: Database schema initialization failed:', err);
     process.exit(1);
   });
+}
 
-// Graceful shutdown
-process.once('SIGINT', () => bot.stop('SIGINT'));
-process.once('SIGTERM', () => bot.stop('SIGTERM'));
-
-process.on('unhandledRejection', (reason) => {
-  console.error('[Process] Unhandled promise rejection:', reason);
-});
-
-process.on('uncaughtException', (err) => {
-  console.error('[Process] Uncaught exception:', err);
-});
+module.exports = { bot, startBot, registerBotWebhook };

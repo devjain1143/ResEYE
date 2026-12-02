@@ -4,12 +4,14 @@ import cookieParser from 'cookie-parser';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
 import dotenv from 'dotenv';
 
 dotenv.config({ override: true });
 
-import { initSchema } from './core/db.js';
-import { loadRegistrationData } from './core/registration.js';
+import { initSchema, getDb } from './core/db.js';
+import { initIllusionCache } from './services/illusionService.js';
+import { loadRegistrationData, getRegistrationByScholarNo, searchRegistrationByName } from './core/registration.js';
 import passport from './kit/passport.js';
 import authRouter from './kit/routes/auth.route.js';
 import humanRouter from './routes/human.js';
@@ -26,6 +28,8 @@ import { requestLogger } from './middleware/logger.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const require = createRequire(import.meta.url);
+const { startBot, registerBotWebhook } = require('../bot/src/bot.js');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -119,6 +123,9 @@ app.get('/google:id.html', (req, res, next) => {
   next();
 });
 
+// Telegram bot webhook route (must be before SPA/notFound fallbacks)
+registerBotWebhook(app);
+
 // Serve web frontend build if present
 const webDistPath = path.resolve(__dirname, '../web/dist');
 if (fs.existsSync(webDistPath)) {
@@ -177,8 +184,16 @@ async function startServer() {
       console.warn('[ResEYE] Database init notice:', err.message);
     });
 
+    await initIllusionCache();
+
     console.log('[ResEYE] Loading registration intelligence records...');
     loadRegistrationData();
+
+    await startBot({
+      app,
+      getDb,
+      registration: { loadRegistrationData, getRegistrationByScholarNo, searchRegistrationByName }
+    });
 
     app.listen(PORT, () => {
       console.log(`[ResEYE] Server active on port ${PORT}`);

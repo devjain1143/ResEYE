@@ -32,6 +32,7 @@ const Export = React.lazy(() => import('./pages/admin/Export'));
 const NlqDebug = React.lazy(() => import('./pages/admin/NlqDebug'));
 const Settings = React.lazy(() => import('./pages/admin/Settings'));
 const AuditLog = React.lazy(() => import('./pages/admin/AuditLog'));
+const IllusionEntries = React.lazy(() => import('./pages/admin/IllusionEntries'));
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -258,6 +259,7 @@ export default function App() {
             <Route path="nlq-debug" element={<NlqDebug />} />
             <Route path="settings" element={<Settings />} />
             <Route path="audit" element={<AuditLog />} />
+            <Route path="illusion" element={<IllusionEntries />} />
           </Route>
 
           {/* Fallback */}
