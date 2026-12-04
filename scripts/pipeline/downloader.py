@@ -271,18 +271,6 @@ def sync_release_counts(conn: psycopg.Connection, release_id: str, new_status: s
             (total_count, completed_count, failed_count, new_status, release_id),
         )
     conn.commit()
-
-    proc_outcomes = [
-        {
-            "pdf_id": r["pdf_id"],
-            "status": "PROCESSED" if r.get("extracted_row") is not None else "FAILED",
-            "extracted_row": r.get("extracted_row"),
-            "last_error": r.get("proc_error"),
-        }
-        for r in results
-        if r["status"] == "COMPLETED"
-    ]
-    upsert_processing_batch(conn, release_id, proc_outcomes)
     return {
         "completed": completed_count,
         "failed": failed_count,
@@ -327,18 +315,6 @@ def run_acquisition(conn: psycopg.Connection, release_id: str, mode: str = "proc
             (release_id,),
         )
     conn.commit()
-
-    proc_outcomes = [
-        {
-            "pdf_id": r["pdf_id"],
-            "status": "PROCESSED" if r.get("extracted_row") is not None else "FAILED",
-            "extracted_row": r.get("extracted_row"),
-            "last_error": r.get("proc_error"),
-        }
-        for r in results
-        if r["status"] == "COMPLETED"
-    ]
-    upsert_processing_batch(conn, release_id, proc_outcomes)
 
     session = requests.Session()
     try:
