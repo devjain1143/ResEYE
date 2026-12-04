@@ -1,0 +1,49 @@
+name: PDF Pipeline Process
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: 'Stable upstream release identifier'
+        required: true
+        type: string
+
+concurrency:
+  group: pdf-pipeline-${{ inputs.release_id }}
+  cancel-in-progress: false
+
+jobs:
+  orchestrate:
+    name: Orchestrate Release (${{ inputs.release_id }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Pipeline Dependencies
+        run: python -m pip install --upgrade pip psycopg[binary] requests boto3 pdfplumber pandas openpyxl
+
+      - name: Initialize Release State & Run Orchestrator
+        env:
+          RELEASE_ID: ${{ inputs.release_id }}
+          PIPELINE_MODE: process
+          RESBOT_DATABASE_URL: ${{ secrets.RESBOT_DATABASE_URL }}
+          UPSTREAM_BASE_URL: ${{ vars.UPSTREAM_BASE_URL || 'https://academic.iiitbhopal.ac.in/api/StudentPortal/GetMarkSheetPdf' }}
+          UPSTREAM_FORM_NO: ${{ vars.UPSTREAM_FORM_NO || '250158' }}
+          UPSTREAM_START_ID: ${{ vars.UPSTREAM_START_ID || '55419' }}
+          UPSTREAM_BEARER_TOKEN: ${{ secrets.UPSTREAM_BEARER_TOKEN }}
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+          S3_REGION: ${{ vars.S3_REGION || 'auto' }}
+          S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
+          S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python scripts/pipeline/orchestrate.py

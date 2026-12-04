@@ -71,7 +71,7 @@ export default function Register() {
 
     setLoading(true);
     try {
-      let activeToken = token;
+      let activeToken = token || (import.meta.env.DEV && import.meta.env.VITE_BYPASS_TURNSTILE === 'true' ? 'dummy' : null);
       if (!activeToken) {
         activeToken = await new Promise((resolve) => {
           tokenResolverRef.current = resolve;

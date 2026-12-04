@@ -95,7 +95,7 @@ export default function Login({ onAuthSuccess }) {
 
     setLoading(true);
     try {
-      let activeToken = token;
+      let activeToken = token || (import.meta.env.DEV && import.meta.env.VITE_BYPASS_TURNSTILE === 'true' ? 'dummy' : null);
       if (!activeToken) {
         activeToken = await new Promise((resolve) => {
           tokenResolverRef.current = resolve;
@@ -166,7 +166,7 @@ export default function Login({ onAuthSuccess }) {
     setGoogleLoading(true);
     setError('');
     try {
-      let activeToken = googleToken;
+      let activeToken = googleToken || (import.meta.env.DEV && import.meta.env.VITE_BYPASS_TURNSTILE === 'true' ? 'dummy' : null);
       if (!activeToken) {
         activeToken = await new Promise((resolve) => {
           googleTokenResolverRef.current = resolve;

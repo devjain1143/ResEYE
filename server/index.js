@@ -11,6 +11,7 @@ dotenv.config({ override: true });
 
 import { initSchema, getDb } from './core/db.js';
 import { initIllusionCache } from './services/illusionService.js';
+import { releaseDetectorService } from './services/releaseDetectorService.js';
 import { loadRegistrationData, getRegistrationByScholarNo, searchRegistrationByName } from './core/registration.js';
 import passport from './kit/passport.js';
 import authRouter from './kit/routes/auth.route.js';
@@ -197,6 +198,7 @@ async function startServer() {
 
     app.listen(PORT, () => {
       console.log(`[ResEYE] Server active on port ${PORT}`);
+      releaseDetectorService.startReleaseDetector();
     });
   } catch (err) {
     console.error('[ResEYE] Fatal startup failure:', err);
