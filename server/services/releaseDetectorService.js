@@ -27,6 +27,7 @@ async function fetchUpstreamToken() {
     grant_type: 'password',
     username,
     password,
+    usertype: 'Student',
   });
 
   const res = await fetch(authUrl, {

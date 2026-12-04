@@ -32,7 +32,7 @@ def fetch_upstream_token() -> str | None:
             "Accept": "application/json, text/plain, */*",
             "Content-Type": "application/x-www-form-urlencoded",
         },
-        data={"grant_type": "password", "username": username, "password": password},
+        data={"grant_type": "password", "username": username, "password": password, "usertype": "Student"},
         timeout=15,
     )
     res.raise_for_status()
