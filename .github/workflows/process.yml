@@ -32,8 +32,10 @@ jobs:
 
       - name: Initialize Release State & Run Orchestrator
         env:
+          PYTHONUNBUFFERED: '1'
           RELEASE_ID: ${{ inputs.release_id }}
           PIPELINE_MODE: process
+          PIPELINE_MAX_CONSECUTIVE_MISSES: ${{ vars.PIPELINE_MAX_CONSECUTIVE_MISSES || '5' }}
           RESBOT_DATABASE_URL: ${{ secrets.RESBOT_DATABASE_URL }}
           UPSTREAM_BASE_URL: ${{ vars.UPSTREAM_BASE_URL || 'https://academic.iiitbhopal.ac.in/api/StudentPortal/GetMarkSheetPdf' }}
           UPSTREAM_FORM_NO: ${{ vars.UPSTREAM_FORM_NO || '250158' }}

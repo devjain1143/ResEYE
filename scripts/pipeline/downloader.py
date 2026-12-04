@@ -13,6 +13,7 @@ import psycopg
 import requests
 
 from storage import StorageClient
+from processor import extract_pdf_record, upsert_processing_batch
 
 DEFAULT_BASE_URL = "https://academic.iiitbhopal.ac.in/api/StudentPortal/GetMarkSheetPdf"
 
@@ -132,6 +133,12 @@ def download_single_pdf(
                                 out.write(chunk)
                     file_size, checksum = validate_pdf_file(part_path)
                     storage.upload_file(part_path, object_key, content_type="application/pdf")
+                    extracted_row = None
+                    proc_error = None
+                    try:
+                        extracted_row = extract_pdf_record(part_path)
+                    except Exception as proc_exc:
+                        proc_error = str(proc_exc)[:300]
                     part_path.unlink(missing_ok=True)
                     controller.record_success()
                     return {
@@ -144,6 +151,8 @@ def download_single_pdf(
                         "object_key": object_key,
                         "last_error": None,
                         "terminal_miss": False,
+                        "extracted_row": extracted_row,
+                        "proc_error": proc_error,
                     }
                 else:
                     # Non-retryable 4xx (e.g. 404): ID does not exist
@@ -221,6 +230,18 @@ def upsert_manifest_batch(conn: psycopg.Connection, release_id: str, results: li
         )
     conn.commit()
 
+    proc_outcomes = [
+        {
+            "pdf_id": r["pdf_id"],
+            "status": "PROCESSED" if r.get("extracted_row") is not None else "FAILED",
+            "extracted_row": r.get("extracted_row"),
+            "last_error": r.get("proc_error"),
+        }
+        for r in results
+        if r["status"] == "COMPLETED"
+    ]
+    upsert_processing_batch(conn, release_id, proc_outcomes)
+
 
 def sync_release_counts(conn: psycopg.Connection, release_id: str, new_status: str | None = None) -> dict:
     with conn.cursor() as cur:
@@ -250,6 +271,18 @@ def sync_release_counts(conn: psycopg.Connection, release_id: str, new_status: s
             (total_count, completed_count, failed_count, new_status, release_id),
         )
     conn.commit()
+
+    proc_outcomes = [
+        {
+            "pdf_id": r["pdf_id"],
+            "status": "PROCESSED" if r.get("extracted_row") is not None else "FAILED",
+            "extracted_row": r.get("extracted_row"),
+            "last_error": r.get("proc_error"),
+        }
+        for r in results
+        if r["status"] == "COMPLETED"
+    ]
+    upsert_processing_batch(conn, release_id, proc_outcomes)
     return {
         "completed": completed_count,
         "failed": failed_count,
@@ -294,6 +327,18 @@ def run_acquisition(conn: psycopg.Connection, release_id: str, mode: str = "proc
             (release_id,),
         )
     conn.commit()
+
+    proc_outcomes = [
+        {
+            "pdf_id": r["pdf_id"],
+            "status": "PROCESSED" if r.get("extracted_row") is not None else "FAILED",
+            "extracted_row": r.get("extracted_row"),
+            "last_error": r.get("proc_error"),
+        }
+        for r in results
+        if r["status"] == "COMPLETED"
+    ]
+    upsert_processing_batch(conn, release_id, proc_outcomes)
 
     session = requests.Session()
     try:
