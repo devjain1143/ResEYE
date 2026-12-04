@@ -123,7 +123,7 @@ def download_single_pdf(
                     retry_after = parse_retry_after(res.headers.get("Retry-After"))
                     controller.record_congestion(retry_after)
                     last_error = "HTTP 429 rate limited"
-                elif res.status_code in (500, 502, 503, 504):
+                elif res.status_code in (502, 503, 504):
                     controller.record_congestion()
                     last_error = f"HTTP {res.status_code}"
                 elif res.status_code == 200:
