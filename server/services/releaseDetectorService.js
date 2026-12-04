@@ -4,12 +4,63 @@ import { pushAdminTelegram } from './alertService.js';
 
 const DEFAULT_UPSTREAM_BASE_URL =
   'https://academic.iiitbhopal.ac.in/api/StudentPortal/GetMarkSheetPdf';
+const DEFAULT_UPSTREAM_AUTH_URL =
+  'https://academic.iiitbhopal.ac.in/abctdefoghikjklemnoncba';
 const DEFAULT_INTERVAL_MS = 60 * 60 * 1000; // 1 hour (also keeps bearer token active)
 const PROBE_TIMEOUT_MS = 15_000;
 const WATERMARK_SETTING_KEY = 'pipeline_last_id';
 
 let timer = null;
 let isChecking = false;
+let cachedToken = null;
+let tokenExpiresAt = 0;
+
+async function fetchUpstreamToken() {
+  const username = process.env.UPSTREAM_USERNAME?.trim();
+  const password = process.env.UPSTREAM_PASSWORD?.trim();
+  if (!username || !password) {
+    return null;
+  }
+
+  const authUrl = (process.env.UPSTREAM_AUTH_URL || DEFAULT_UPSTREAM_AUTH_URL).trim();
+  const body = new URLSearchParams({
+    grant_type: 'password',
+    username,
+    password,
+  });
+
+  const res = await fetch(authUrl, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json, text/plain, */*',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: body.toString(),
+    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Upstream login failed with HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  if (!data?.access_token) {
+    throw new Error('Upstream login response missing access_token');
+  }
+
+  const expiresInMs = (Number(data.expires_in) || 3600) * 1000;
+  cachedToken = data.access_token;
+  tokenExpiresAt = Date.now() + Math.max(60_000, expiresInMs - 120_000);
+  return cachedToken;
+}
+
+async function getUpstreamToken(forceRefresh = false) {
+  if (!forceRefresh && cachedToken && Date.now() < tokenExpiresAt) {
+    return cachedToken;
+  }
+  const refreshed = await fetchUpstreamToken();
+  if (refreshed) return refreshed;
+  return process.env.UPSTREAM_BEARER_TOKEN?.trim() || null;
+}
 
 async function getLastKnownId() {
   const db = getDb();
@@ -57,12 +108,12 @@ export const releaseDetectorService = {
       return { skipped: true, reason: 'check_in_progress' };
     }
 
-    const token = process.env.UPSTREAM_BEARER_TOKEN?.trim();
+    let token = await getUpstreamToken(false);
     const formNo = process.env.UPSTREAM_FORM_NO?.trim();
     const baseUrl = (process.env.UPSTREAM_BASE_URL || DEFAULT_UPSTREAM_BASE_URL).trim();
 
     if (!token) {
-      throw new Error('UPSTREAM_BEARER_TOKEN is not configured');
+      throw new Error('Missing upstream credentials (UPSTREAM_USERNAME/UPSTREAM_PASSWORD or UPSTREAM_BEARER_TOKEN)');
     }
     if (!formNo) {
       throw new Error('UPSTREAM_FORM_NO is not configured');
@@ -74,7 +125,7 @@ export const releaseDetectorService = {
       const probeId = lastId + 1;
       const url = `${baseUrl}?FormNo=${encodeURIComponent(formNo)}&id=${probeId}`;
 
-      const res = await fetch(url, {
+      let res = await fetch(url, {
         method: 'GET',
         headers: {
           Accept: 'application/json, text/plain, */*',
@@ -83,6 +134,23 @@ export const releaseDetectorService = {
         },
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       });
+
+      if (res.status === 401) {
+        await res.body?.cancel();
+        const freshToken = await getUpstreamToken(true);
+        if (freshToken && freshToken !== token) {
+          token = freshToken;
+          res = await fetch(url, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json, text/plain, */*',
+              'Accept-Language': 'en-US,en;q=0.5',
+              Authorization: `bearer ${token}`,
+            },
+            signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+          });
+        }
+      }
 
       if (res.status === 200) {
         // Consume/cancel body to release socket cleanly without buffering large PDFs
@@ -99,6 +167,21 @@ export const releaseDetectorService = {
             `<b>Results are announced</b>\nRelease: <code>${releaseId}</code>\nStart ID: <code>${probeId}</code>\nWorkflow dispatched: <code>${Boolean(dispatchResult.dispatched)}</code>`,
             'HTML'
           );
+
+          const botToken = process.env.BOT_TOKEN || process.env.TELEGRAM_ALERT_BOT_TOKEN;
+          if (botToken) {
+            const db = getDb();
+            const wl = await db.query('SELECT user_id FROM whitelist');
+            const announcement =
+              'results of this semester are officially published on the official iiit bhopal website and will soon be reflected on the bot and the reseye.onrender.com';
+            for (const row of wl.rows) {
+              fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ chat_id: row.user_id, text: announcement }),
+              }).catch(() => {});
+            }
+          }
         }
 
         return {
@@ -113,6 +196,10 @@ export const releaseDetectorService = {
 
       if (res.status === 401 || res.status === 403) {
         console.warn(`[ReleaseDetector] Upstream auth rejected (HTTP ${res.status}) at id=${probeId}`);
+        await pushAdminTelegram(
+          `<b>ReleaseDetector Auth Error</b>\nUpstream rejected bearer token (HTTP <code>${res.status}</code>) at id=<code>${probeId}</code>.`,
+          'HTML'
+        );
       }
 
       return {

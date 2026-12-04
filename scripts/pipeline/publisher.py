@@ -1,12 +1,14 @@
 """Phase 4: Safe atomic database publication with idempotent upserts and watermark update."""
 
 import math
+import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 import psycopg
+import requests
 
 from storage import StorageClient
 
@@ -105,26 +107,26 @@ def run_publication(conn: psycopg.Connection, release_id: str) -> dict:
           %s
         )
         ON CONFLICT (scholar_no) DO UPDATE SET
-          degree = EXCLUDED.degree,
-          specialization = EXCLUDED.specialization,
-          name = EXCLUDED.name,
-          spi_sem_1 = EXCLUDED.spi_sem_1,
-          spi_sem_2 = EXCLUDED.spi_sem_2,
-          spi_sem_3 = EXCLUDED.spi_sem_3,
-          spi_sem_4 = EXCLUDED.spi_sem_4,
-          spi_sem_5 = EXCLUDED.spi_sem_5,
-          spi_sem_6 = EXCLUDED.spi_sem_6,
-          spi_sem_7 = EXCLUDED.spi_sem_7,
-          spi_sem_8 = EXCLUDED.spi_sem_8,
-          result_sem_1 = EXCLUDED.result_sem_1,
-          result_sem_2 = EXCLUDED.result_sem_2,
-          result_sem_3 = EXCLUDED.result_sem_3,
-          result_sem_4 = EXCLUDED.result_sem_4,
-          result_sem_5 = EXCLUDED.result_sem_5,
-          result_sem_6 = EXCLUDED.result_sem_6,
-          result_sem_7 = EXCLUDED.result_sem_7,
-          result_sem_8 = EXCLUDED.result_sem_8,
-          cpi_final = EXCLUDED.cpi_final
+          degree = COALESCE(EXCLUDED.degree, students.degree),
+          specialization = COALESCE(EXCLUDED.specialization, students.specialization),
+          name = COALESCE(EXCLUDED.name, students.name),
+          spi_sem_1 = COALESCE(EXCLUDED.spi_sem_1, students.spi_sem_1),
+          spi_sem_2 = COALESCE(EXCLUDED.spi_sem_2, students.spi_sem_2),
+          spi_sem_3 = COALESCE(EXCLUDED.spi_sem_3, students.spi_sem_3),
+          spi_sem_4 = COALESCE(EXCLUDED.spi_sem_4, students.spi_sem_4),
+          spi_sem_5 = COALESCE(EXCLUDED.spi_sem_5, students.spi_sem_5),
+          spi_sem_6 = COALESCE(EXCLUDED.spi_sem_6, students.spi_sem_6),
+          spi_sem_7 = COALESCE(EXCLUDED.spi_sem_7, students.spi_sem_7),
+          spi_sem_8 = COALESCE(EXCLUDED.spi_sem_8, students.spi_sem_8),
+          result_sem_1 = COALESCE(EXCLUDED.result_sem_1, students.result_sem_1),
+          result_sem_2 = COALESCE(EXCLUDED.result_sem_2, students.result_sem_2),
+          result_sem_3 = COALESCE(EXCLUDED.result_sem_3, students.result_sem_3),
+          result_sem_4 = COALESCE(EXCLUDED.result_sem_4, students.result_sem_4),
+          result_sem_5 = COALESCE(EXCLUDED.result_sem_5, students.result_sem_5),
+          result_sem_6 = COALESCE(EXCLUDED.result_sem_6, students.result_sem_6),
+          result_sem_7 = COALESCE(EXCLUDED.result_sem_7, students.result_sem_7),
+          result_sem_8 = COALESCE(EXCLUDED.result_sem_8, students.result_sem_8),
+          cpi_final = COALESCE(EXCLUDED.cpi_final, students.cpi_final)
     """
 
     try:
@@ -193,4 +195,58 @@ def run_publication(conn: psycopg.Connection, release_id: str) -> dict:
     }
     storage.upload_json(publication_meta, f"releases/{release_id}/status/publication.json")
     print(f"[publication] release={release_id} published atomically: {publication_meta}")
+
+    _notify_telegram_after_publish(conn, release_id, publication_meta)
     return publication_meta
+
+
+def _send_tg(token: str, chat_id: str | int, text: str, parse_mode: str | None = None) -> None:
+    payload: dict = {"chat_id": chat_id, "text": text}
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+    try:
+        requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json=payload,
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+
+def _notify_telegram_after_publish(conn: psycopg.Connection, release_id: str, meta: dict) -> None:
+    bot_token = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_ALERT_BOT_TOKEN") or "").strip()
+    if bot_token:
+        with conn.cursor() as cur:
+            cur.execute("SELECT user_id FROM whitelist")
+            user_ids = [r[0] for r in cur.fetchall()]
+        msg = "The results for this semester has been published and updates in the resbot and reseye.onrender.com"
+        for uid in user_ids:
+            _send_tg(bot_token, uid, msg)
+
+    alert_token = (os.environ.get("TELEGRAM_ALERT_BOT_TOKEN") or "").strip()
+    alert_chat = (os.environ.get("TELEGRAM_ALERT_CHAT_ID") or "").strip()
+    if alert_token and alert_chat:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT pdf_id FROM pipeline_pdf_manifest WHERE release_id = %s AND status != 'COMPLETED' ORDER BY pdf_id::bigint ASC LIMIT 50",
+                (release_id,),
+            )
+            failed_dl = [r[0] for r in cur.fetchall()]
+            cur.execute(
+                "SELECT pdf_id FROM pipeline_pdf_processing WHERE release_id = %s AND status != 'PROCESSED' ORDER BY pdf_id::bigint ASC LIMIT 50",
+                (release_id,),
+            )
+            failed_proc = [r[0] for r in cur.fetchall()]
+
+        last_id = meta.get("last_pdf_id")
+        next_start = (last_id + 1) if last_id is not None else "unknown"
+        report = (
+            f"<b>Pipeline Publication Report</b>\n"
+            f"Release: <code>{release_id}</code>\n"
+            f"Students upserted: <code>{meta.get('rows_upserted')}</code>\n"
+            f"New upstream start ID: <code>{next_start}</code>\n"
+            f"Unprocessed/failed download IDs: <code>{', '.join(failed_dl) if failed_dl else 'none'}</code>\n"
+            f"Unprocessed/failed extraction IDs: <code>{', '.join(failed_proc) if failed_proc else 'none'}</code>"
+        )
+        _send_tg(alert_token, alert_chat, report, parse_mode="HTML")

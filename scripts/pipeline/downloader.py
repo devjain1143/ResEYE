@@ -16,6 +16,30 @@ from storage import StorageClient
 from processor import extract_pdf_record, upsert_processing_batch
 
 DEFAULT_BASE_URL = "https://academic.iiitbhopal.ac.in/api/StudentPortal/GetMarkSheetPdf"
+DEFAULT_AUTH_URL = "https://academic.iiitbhopal.ac.in/abctdefoghikjklemnoncba"
+
+
+def fetch_upstream_token() -> str | None:
+    username = os.environ.get("UPSTREAM_USERNAME", "").strip()
+    password = os.environ.get("UPSTREAM_PASSWORD", "").strip()
+    if not username or not password:
+        return None
+
+    auth_url = os.environ.get("UPSTREAM_AUTH_URL", DEFAULT_AUTH_URL).strip()
+    res = requests.post(
+        auth_url,
+        headers={
+            "Accept": "application/json, text/plain, */*",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        data={"grant_type": "password", "username": username, "password": password},
+        timeout=15,
+    )
+    res.raise_for_status()
+    token = res.json().get("access_token")
+    if not token:
+        raise RuntimeError("Upstream login response missing access_token")
+    return token
 
 
 class AuthExpiredError(RuntimeError):
@@ -280,9 +304,9 @@ def sync_release_counts(conn: psycopg.Connection, release_id: str, new_status: s
 
 
 def run_acquisition(conn: psycopg.Connection, release_id: str, mode: str = "process") -> dict:
-    token = os.environ.get("UPSTREAM_BEARER_TOKEN", "").strip()
+    token = fetch_upstream_token() or os.environ.get("UPSTREAM_BEARER_TOKEN", "").strip()
     if not token:
-        raise RuntimeError("Missing UPSTREAM_BEARER_TOKEN")
+        raise RuntimeError("Missing UPSTREAM_USERNAME/UPSTREAM_PASSWORD or UPSTREAM_BEARER_TOKEN")
 
     base_url = os.environ.get("UPSTREAM_BASE_URL", DEFAULT_BASE_URL).strip()
     form_no = os.environ.get("UPSTREAM_FORM_NO", "").strip()
