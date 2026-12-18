@@ -109,7 +109,9 @@ const ADMIN_COMMANDS = [
   { command: 'exportdata', description: 'Export history to Excel' },
   { command: 'reloadreg', description: 'Reload registration data' },
   { command: 'announce', description: 'Broadcast message to users' },
-  { command: 'nlq_debug', description: 'Test NLQ intent parsing' }
+  { command: 'nlq_debug', description: 'Test NLQ intent parsing' },
+  { command: 'checkrelease', description: 'Check release detector for probe ID' },
+  { command: 'runpipeline', description: 'Trigger GitHub Actions pipeline' }
 ];
 
 async function setupBotCommands() {
@@ -146,6 +148,7 @@ function getMainMenu(userId) {
       ['🎭 Illusion Matrix', '🤖 AI Search'],
       ['📝 AI Feedback', '📢 Broadcast Announcement'],
       ['📊 Export Data', '🔄 Reload Reg Data'],
+      ['🔎 Check Release', '🚀 Run Pipeline'],
       ['❓ Help & Guide', '❌ Hide Menu']
     ]).resize();
   }
@@ -155,6 +158,80 @@ function getMainMenu(userId) {
     ['❓ Help', '❌ Hide Menu']
   ]).resize();
 }
+
+// ─────────────────────────────────────────────
+// COMMAND: /checkrelease & /runpipeline (Admin)
+// ─────────────────────────────────────────────
+bot.command('checkrelease', async (ctx) => {
+  if (!isAdmin(ctx.from.id)) {
+    return ctx.reply('🚫 Unauthorized. Only the administrator can run this command.');
+  }
+  const arg = ctx.message.text.split(/\s+/)[1];
+  const probeId = arg ? parseInt(arg, 10) : null;
+  if (arg && (!Number.isInteger(probeId) || probeId <= 0)) {
+    return ctx.reply('⚠️ Usage: `/checkrelease [probe_id]`', { parse_mode: 'Markdown' });
+  }
+  try {
+    const { releaseDetectorService } = await import('../../server/services/releaseDetectorService.js');
+    const res = await releaseDetectorService.checkForNewRelease({ probeId, autoDispatch: false });
+    if (res.skipped) {
+      return ctx.reply(`⏳ Check skipped: ${res.reason}`);
+    }
+    return ctx.reply(
+      `🔎 *Release Check*\n• Probed ID: \`${res.probeId}\`\n• HTTP Status: \`${res.httpStatus}\`\n• Detected: \`${res.detected}\``,
+      { parse_mode: 'Markdown' }
+    );
+  } catch (err) {
+    return ctx.reply(`⚠️ Check failed: ${err.message}`);
+  }
+});
+
+bot.hears('🔎 Check Release', async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return;
+  try {
+    const { releaseDetectorService } = await import('../../server/services/releaseDetectorService.js');
+    const res = await releaseDetectorService.checkForNewRelease({ autoDispatch: false });
+    if (res.skipped) {
+      return ctx.reply(`⏳ Check skipped: ${res.reason}`);
+    }
+    return ctx.reply(
+      `🔎 *Release Check*\n• Probed ID: \`${res.probeId}\`\n• HTTP Status: \`${res.httpStatus}\`\n• Detected: \`${res.detected}\`\n\n_Tip: use_ \`/checkrelease <probe_id>\` _for a custom ID._`,
+      { parse_mode: 'Markdown' }
+    );
+  } catch (err) {
+    return ctx.reply(`⚠️ Check failed: ${err.message}`);
+  }
+});
+
+bot.command('runpipeline', async (ctx) => {
+  if (!isAdmin(ctx.from.id)) {
+    return ctx.reply('🚫 Unauthorized. Only the administrator can run this command.');
+  }
+  const arg = ctx.message.text.split(/\s+/)[1];
+  const probeId = arg ? parseInt(arg, 10) : NaN;
+  if (!Number.isInteger(probeId) || probeId <= 0) {
+    return ctx.reply('ℹ️ *Usage:* `/runpipeline <probe_id>`', { parse_mode: 'Markdown' });
+  }
+  try {
+    const { pipelineTriggerService } = await import('../../server/services/pipelineTriggerService.js');
+    const formNo = (process.env.UPSTREAM_FORM_NO || '250158').trim();
+    const releaseId = `release_${formNo}_${probeId}`;
+    const res = await pipelineTriggerService.dispatchWorkflow(releaseId, {
+      sourceReleaseId: String(probeId),
+    });
+    return ctx.reply(
+      `🚀 *Pipeline Trigger*\n• Release ID: \`${releaseId}\`\n• Dispatched: \`${Boolean(res.dispatched)}\`${res.reason ? `\n• Reason: \`${res.reason}\`` : ''}`,
+      { parse_mode: 'Markdown' }
+    );
+  } catch (err) {
+    return ctx.reply(`⚠️ Pipeline trigger failed: ${err.message}`);
+  }
+});
+
+bot.hears('🚀 Run Pipeline', async (ctx) => {
+  if (!isAdmin(ctx.from.id)) return;
+  return ctx.reply('ℹ️ *Usage:* `/runpipeline <probe_id>`\nExample: `/runpipeline 55419`', { parse_mode: 'Markdown' });
+});
 
 // ─────────────────────────────────────────────
 // COMMAND: /start

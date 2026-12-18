@@ -111,7 +111,7 @@ export const releaseDetectorService = {
     return num;
   },
 
-  async checkForNewRelease() {
+  async checkForNewRelease({ probeId: probeIdOverride = null, autoDispatch = true } = {}) {
     if (isChecking) {
       return { skipped: true, reason: 'check_in_progress' };
     }
@@ -129,8 +129,13 @@ export const releaseDetectorService = {
 
     isChecking = true;
     try {
-      const lastId = await getLastKnownId();
-      const probeId = lastId + 1;
+      const probeId =
+        probeIdOverride !== null && probeIdOverride !== undefined
+          ? Number(probeIdOverride)
+          : (await getLastKnownId()) + 1;
+      if (!Number.isInteger(probeId) || probeId <= 0) {
+        throw new Error('probeId must be a positive integer');
+      }
       const url = `${baseUrl}?FormNo=${encodeURIComponent(formNo)}&id=${probeId}`;
 
       let res = await fetch(url, {
@@ -165,6 +170,16 @@ export const releaseDetectorService = {
         await res.body?.cancel();
 
         const releaseId = `release_${formNo}_${probeId}`;
+        if (!autoDispatch) {
+          return {
+            detected: true,
+            probeId,
+            releaseId,
+            httpStatus: 200,
+            dispatched: false,
+          };
+        }
+
         const existing = await pipelineTriggerService.getRelease(releaseId);
         const dispatchResult = await pipelineTriggerService.dispatchWorkflow(releaseId, {
           sourceReleaseId: String(probeId),
