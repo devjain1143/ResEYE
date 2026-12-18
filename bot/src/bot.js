@@ -392,6 +392,19 @@ async function renderHistoryPage(ctx, timeframe, page = 1, isEdit = false) {
   const { results, total } = await getHistoryByFilter(timeframe, page, pageSize);
   const tfLabel = TIMEFRAME_LABELS[timeframe] || 'Search History';
 
+const AUTO_DELETE_MS = 20 * 60 * 1000;
+
+async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
+  const sent = await ctx.reply(text, extra);
+  if (sent?.chat?.id && sent?.message_id) {
+    const timer = setTimeout(() => {
+      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
+    }, delayMs);
+    if (timer.unref) timer.unref();
+  }
+  return sent;
+}
+
   if (total === 0) {
     const text = `📭 No search history found for *${escape(tfLabel)}*\\.`;
     const keyboard = Markup.inlineKeyboard([
@@ -400,7 +413,7 @@ async function renderHistoryPage(ctx, timeframe, page = 1, isEdit = false) {
     if (isEdit) {
       return ctx.editMessageText(text, { parse_mode: 'MarkdownV2', ...keyboard });
     } else {
-      return ctx.reply(text, { parse_mode: 'MarkdownV2', ...keyboard });
+      return replyWithAutoDelete(ctx, text, { parse_mode: 'MarkdownV2', ...keyboard });
     }
   }
 
@@ -442,7 +455,7 @@ async function renderHistoryPage(ctx, timeframe, page = 1, isEdit = false) {
   if (isEdit) {
     return ctx.editMessageText(message, { parse_mode: 'MarkdownV2', ...keyboard });
   } else {
-    return ctx.reply(message, { parse_mode: 'MarkdownV2', ...keyboard });
+    return replyWithAutoDelete(ctx, message, { parse_mode: 'MarkdownV2', ...keyboard });
   }
 }
 
@@ -450,12 +463,25 @@ async function renderUserHistoryPage(ctx, targetUserId, page = 1, isEdit = false
   const pageSize = 30;
   const { results, total } = await getHistoryByUserId(targetUserId, page, pageSize);
 
+const AUTO_DELETE_MS = 20 * 60 * 1000;
+
+async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
+  const sent = await ctx.reply(text, extra);
+  if (sent?.chat?.id && sent?.message_id) {
+    const timer = setTimeout(() => {
+      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
+    }, delayMs);
+    if (timer.unref) timer.unref();
+  }
+  return sent;
+}
+
   if (total === 0) {
     const text = `📭 No search history found for user ID \`${targetUserId}\`\\.`;
     if (isEdit) {
       return ctx.editMessageText(text, { parse_mode: 'MarkdownV2' });
     } else {
-      return ctx.reply(text, { parse_mode: 'MarkdownV2' });
+      return replyWithAutoDelete(ctx, text, { parse_mode: 'MarkdownV2' });
     }
   }
 
@@ -498,7 +524,7 @@ async function renderUserHistoryPage(ctx, targetUserId, page = 1, isEdit = false
   if (isEdit) {
     return ctx.editMessageText(message, { parse_mode: 'MarkdownV2', ...keyboard });
   } else {
-    return ctx.reply(message, { parse_mode: 'MarkdownV2', ...keyboard });
+    return replyWithAutoDelete(ctx, message, { parse_mode: 'MarkdownV2', ...keyboard });
   }
 }
 
@@ -506,6 +532,19 @@ async function renderAiHistoryPage(ctx, timeframe, page = 1, isEdit = false) {
   const pageSize = 10;
   const { results, total } = await getAiHistoryByFilter(timeframe, page, pageSize);
   const tfLabel = TIMEFRAME_LABELS[timeframe] || 'AI Questions';
+
+const AUTO_DELETE_MS = 20 * 60 * 1000;
+
+async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
+  const sent = await ctx.reply(text, extra);
+  if (sent?.chat?.id && sent?.message_id) {
+    const timer = setTimeout(() => {
+      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
+    }, delayMs);
+    if (timer.unref) timer.unref();
+  }
+  return sent;
+}
 
   if (total === 0) {
     const text = `📭 No AI questions found for *${escape(tfLabel)}*\\.`;
@@ -516,7 +555,7 @@ async function renderAiHistoryPage(ctx, timeframe, page = 1, isEdit = false) {
     if (isEdit) {
       return ctx.editMessageText(text, { parse_mode: 'MarkdownV2', ...keyboard });
     } else {
-      return ctx.reply(text, { parse_mode: 'MarkdownV2', ...keyboard });
+      return replyWithAutoDelete(ctx, text, { parse_mode: 'MarkdownV2', ...keyboard });
     }
   }
 
@@ -572,13 +611,26 @@ async function renderAiHistoryPage(ctx, timeframe, page = 1, isEdit = false) {
   if (isEdit) {
     return ctx.editMessageText(message, { parse_mode: 'MarkdownV2', ...keyboard });
   } else {
-    return ctx.reply(message, { parse_mode: 'MarkdownV2', ...keyboard });
+    return replyWithAutoDelete(ctx, message, { parse_mode: 'MarkdownV2', ...keyboard });
   }
 }
 
 async function renderUserAiHistoryPage(ctx, targetUserId, page = 1, isEdit = false) {
   const pageSize = 10;
   const { results, total } = await getAiHistoryByUserId(targetUserId, page, pageSize);
+
+const AUTO_DELETE_MS = 20 * 60 * 1000;
+
+async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
+  const sent = await ctx.reply(text, extra);
+  if (sent?.chat?.id && sent?.message_id) {
+    const timer = setTimeout(() => {
+      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
+    }, delayMs);
+    if (timer.unref) timer.unref();
+  }
+  return sent;
+}
 
   if (total === 0) {
     const text = `📭 No AI questions found for user ID \`${targetUserId}\`\\.`;
@@ -589,7 +641,7 @@ async function renderUserAiHistoryPage(ctx, targetUserId, page = 1, isEdit = fal
     if (isEdit) {
       return ctx.editMessageText(text, { parse_mode: 'MarkdownV2', ...keyboard });
     } else {
-      return ctx.reply(text, { parse_mode: 'MarkdownV2', ...keyboard });
+      return replyWithAutoDelete(ctx, text, { parse_mode: 'MarkdownV2', ...keyboard });
     }
   }
 
@@ -646,7 +698,7 @@ async function renderUserAiHistoryPage(ctx, targetUserId, page = 1, isEdit = fal
   if (isEdit) {
     return ctx.editMessageText(message, { parse_mode: 'MarkdownV2', ...keyboard });
   } else {
-    return ctx.reply(message, { parse_mode: 'MarkdownV2', ...keyboard });
+    return replyWithAutoDelete(ctx, message, { parse_mode: 'MarkdownV2', ...keyboard });
   }
 }
 
@@ -2072,7 +2124,20 @@ bot.on('text', async (ctx) => {
     const isUserAdmin = isAdmin(ctx.from?.id);
     const { results, total } = await searchUnifiedStudents(input, 1, 10, isUserAdmin);
 
-    if (total === 0) {
+  const AUTO_DELETE_MS = 20 * 60 * 1000;
+
+async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
+  const sent = await ctx.reply(text, extra);
+  if (sent?.chat?.id && sent?.message_id) {
+    const timer = setTimeout(() => {
+      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
+    }, delayMs);
+    if (timer.unref) timer.unref();
+  }
+  return sent;
+}
+
+  if (total === 0) {
       return ctx.reply(`❌ No students found matching: *${input}*`, {
         parse_mode: 'Markdown',
         ...getMainMenu(ctx.from?.id)

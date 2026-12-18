@@ -7,7 +7,7 @@ const DEFAULT_UPSTREAM_BASE_URL =
 const DEFAULT_UPSTREAM_AUTH_URL =
   'https://academic.iiitbhopal.ac.in/abctdefoghikjklemnoncba';
 const DEFAULT_INTERVAL_MS = 60 * 60 * 1000; // 1 hour (also keeps bearer token active)
-const PROBE_TIMEOUT_MS = 15_000;
+const PROBE_TIMEOUT_MS = 45_000;
 const WATERMARK_SETTING_KEY = 'pipeline_last_id';
 
 let timer = null;
@@ -41,7 +41,14 @@ async function fetchUpstreamToken() {
   });
 
   if (!res.ok) {
-    throw new Error(`Upstream login failed with HTTP ${res.status}`);
+    let detail = '';
+    try {
+      const errBody = await res.json();
+      detail = errBody?.error_description || errBody?.error || errBody?.message || '';
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(`Upstream login failed with HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
   }
   const data = await res.json();
   if (!data?.access_token) {
@@ -201,6 +208,11 @@ export const releaseDetectorService = {
           `<b>ReleaseDetector Auth Error</b>\nUpstream rejected bearer token (HTTP <code>${res.status}</code>) at id=<code>${probeId}</code>.`,
           'HTML'
         );
+      } else {
+        await pushAdminTelegram(
+          `<b>ReleaseDetector Check</b>\nProbed ID: <code>${probeId}</code>\nStatus: <code>HTTP ${res.status}</code>\nDetected: <code>false</code>`,
+          'HTML'
+        );
       }
 
       return {
@@ -234,6 +246,10 @@ export const releaseDetectorService = {
         }
       } catch (err) {
         console.error('[ReleaseDetector] Check failed:', err.message);
+        await pushAdminTelegram(
+          `<b>ReleaseDetector Check Failed</b>\nError: <code>${err.message}</code>`,
+          'HTML'
+        );
       }
     };
 
