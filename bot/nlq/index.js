@@ -11,6 +11,19 @@ const { logAiQuery, getUnanswerableCountToday, getAiHistoryByUserId, getHistoryB
 const { isSpecialScholar } = require('../src/utils');
 const { isIllusionBotUser, applyIllusionToStudent, applyIllusionToResults } = require('../src/illusion');
 
+const AUTO_DELETE_MS = 20 * 60 * 1000;
+
+async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
+  const sent = await ctx.reply(text, extra);
+  if (sent?.chat?.id && sent?.message_id) {
+    const timer = setTimeout(() => {
+      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
+    }, delayMs);
+    if (timer.unref) timer.unref();
+  }
+  return sent;
+}
+
 async function applyIllusionToBotNlqResult(result, telegramUserId) {
   if (!result || !isIllusionBotUser(telegramUserId)) return result;
   const copy = { ...result };
@@ -276,7 +289,7 @@ async function handleNLQ(ctx, input) {
         console.warn('[NLQ] Conversational response generation failed:', e.message);
       }
     }
-    await ctx.reply(finalReply, { parse_mode: 'MarkdownV2' });
+    await replyWithAutoDelete(ctx, finalReply, { parse_mode: 'MarkdownV2' });
     return true;
   }
 
@@ -309,7 +322,7 @@ async function handleNLQ(ctx, input) {
     }
     const remaining = await getRemainingDailyQueries(userId);
     const footer = `\n\n_💡 Daily AI queries remaining: ${remaining}/10_`;
-    await ctx.reply(finalReply + footer, { parse_mode: 'MarkdownV2' });
+    await replyWithAutoDelete(ctx, finalReply + footer, { parse_mode: 'MarkdownV2' });
     return true;
   }
 
@@ -368,7 +381,7 @@ async function handleNLQ(ctx, input) {
 
   const remaining = await getRemainingDailyQueries(userId);
   const footer = `\n\n_💡 Daily AI queries remaining: ${remaining}/10_`;
-  await ctx.reply(replyText + footer, { parse_mode: 'MarkdownV2' });
+  await replyWithAutoDelete(ctx, replyText + footer, { parse_mode: 'MarkdownV2' });
   return true;
 }
 

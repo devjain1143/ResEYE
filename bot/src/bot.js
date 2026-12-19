@@ -2172,7 +2172,7 @@ bot.on('text', async (ctx) => {
         if (isAdmin(ctx.from?.id)) {
           const reg = getRegistrationByScholarNo(input);
           if (reg) {
-            return ctx.reply(formatRegistrationOnly(reg), {
+            return replyWithAutoDelete(ctx, formatRegistrationOnly(reg), {
               parse_mode: 'MarkdownV2',
               ...getMainMenu(ctx.from?.id)
             });
@@ -2191,7 +2191,7 @@ bot.on('text', async (ctx) => {
       const reg = isAdmin(ctx.from?.id) ? getRegistrationByScholarNo(student.scholar_no) : null;
       const adminKeyboard = isAdmin(ctx.from?.id) ? await getStudentAdminKeyboard(student.scholar_no) : null;
       const displayStudent = await applyIllusionToStudent(student, ctx.from?.id);
-      return ctx.reply(formatStudent(displayStudent, reg), {
+      return replyWithAutoDelete(ctx, formatStudent(displayStudent, reg), {
         parse_mode: 'MarkdownV2',
         ...(adminKeyboard || {})
       });
@@ -2224,7 +2224,7 @@ async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_
     if (total === 1 && results.length === 1) {
       const match = results[0];
       if (match.isRegistrationOnly) {
-        return ctx.reply(formatRegistrationOnly(match.regData || getRegistrationByScholarNo(match.scholar_no)), {
+        return replyWithAutoDelete(ctx, formatRegistrationOnly(match.regData || getRegistrationByScholarNo(match.scholar_no)), {
           parse_mode: 'MarkdownV2',
           ...getMainMenu(ctx.from?.id)
         });
@@ -2235,7 +2235,7 @@ async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_
         if (isUserAdmin) {
           const reg = getRegistrationByScholarNo(match.scholar_no);
           if (reg) {
-            return ctx.reply(formatRegistrationOnly(reg), {
+            return replyWithAutoDelete(ctx, formatRegistrationOnly(reg), {
               parse_mode: 'MarkdownV2',
               ...getMainMenu(ctx.from?.id)
             });
@@ -2254,7 +2254,7 @@ async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_
       const reg = isUserAdmin ? getRegistrationByScholarNo(student.scholar_no) : null;
       const adminKeyboard = isUserAdmin ? await getStudentAdminKeyboard(student.scholar_no) : null;
       const displayStudent = await applyIllusionToStudent(student, ctx.from?.id);
-      return ctx.reply(formatStudent(displayStudent, reg), {
+      return replyWithAutoDelete(ctx, formatStudent(displayStudent, reg), {
         parse_mode: 'MarkdownV2',
         ...(adminKeyboard || {})
       });
@@ -2327,7 +2327,7 @@ bot.on('callback_query', async (ctx) => {
           const reg = getRegistrationByScholarNo(scholarNo);
           if (reg) {
             await ctx.answerCbQuery();
-            return ctx.reply(formatRegistrationOnly(reg), { parse_mode: 'MarkdownV2' });
+            return replyWithAutoDelete(ctx, formatRegistrationOnly(reg), { parse_mode: 'MarkdownV2' });
           }
         }
         await ctx.answerCbQuery('Student not found.');
@@ -2342,7 +2342,7 @@ bot.on('callback_query', async (ctx) => {
       const reg = isAdmin(ctx.from?.id) ? getRegistrationByScholarNo(student.scholar_no) : null;
       const adminKeyboard = isAdmin(ctx.from?.id) ? await getStudentAdminKeyboard(student.scholar_no) : null;
       const displayStudent = await applyIllusionToStudent(student, ctx.from?.id);
-      await ctx.reply(formatStudent(displayStudent, reg), {
+      await replyWithAutoDelete(ctx, formatStudent(displayStudent, reg), {
         parse_mode: 'MarkdownV2',
         ...(adminKeyboard || {})
       });
