@@ -41,6 +41,19 @@ function isAdmin(userId) {
   return false;
 }
 
+const AUTO_DELETE_MS = 20 * 60 * 1000;
+
+async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
+  const sent = await ctx.reply(text, extra);
+  if (sent?.chat?.id && sent?.message_id) {
+    const timer = setTimeout(() => {
+      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
+    }, delayMs);
+    if (timer.unref) timer.unref();
+  }
+  return sent;
+}
+
 // ─────────────────────────────────────────────
 // MIDDLEWARE: Access Control
 // ─────────────────────────────────────────────
@@ -469,19 +482,6 @@ async function renderHistoryPage(ctx, timeframe, page = 1, isEdit = false) {
   const { results, total } = await getHistoryByFilter(timeframe, page, pageSize);
   const tfLabel = TIMEFRAME_LABELS[timeframe] || 'Search History';
 
-const AUTO_DELETE_MS = 20 * 60 * 1000;
-
-async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
-  const sent = await ctx.reply(text, extra);
-  if (sent?.chat?.id && sent?.message_id) {
-    const timer = setTimeout(() => {
-      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
-    }, delayMs);
-    if (timer.unref) timer.unref();
-  }
-  return sent;
-}
-
   if (total === 0) {
     const text = `📭 No search history found for *${escape(tfLabel)}*\\.`;
     const keyboard = Markup.inlineKeyboard([
@@ -540,19 +540,6 @@ async function renderUserHistoryPage(ctx, targetUserId, page = 1, isEdit = false
   const pageSize = 30;
   const { results, total } = await getHistoryByUserId(targetUserId, page, pageSize);
 
-const AUTO_DELETE_MS = 20 * 60 * 1000;
-
-async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
-  const sent = await ctx.reply(text, extra);
-  if (sent?.chat?.id && sent?.message_id) {
-    const timer = setTimeout(() => {
-      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
-    }, delayMs);
-    if (timer.unref) timer.unref();
-  }
-  return sent;
-}
-
   if (total === 0) {
     const text = `📭 No search history found for user ID \`${targetUserId}\`\\.`;
     if (isEdit) {
@@ -609,19 +596,6 @@ async function renderAiHistoryPage(ctx, timeframe, page = 1, isEdit = false) {
   const pageSize = 10;
   const { results, total } = await getAiHistoryByFilter(timeframe, page, pageSize);
   const tfLabel = TIMEFRAME_LABELS[timeframe] || 'AI Questions';
-
-const AUTO_DELETE_MS = 20 * 60 * 1000;
-
-async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
-  const sent = await ctx.reply(text, extra);
-  if (sent?.chat?.id && sent?.message_id) {
-    const timer = setTimeout(() => {
-      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
-    }, delayMs);
-    if (timer.unref) timer.unref();
-  }
-  return sent;
-}
 
   if (total === 0) {
     const text = `📭 No AI questions found for *${escape(tfLabel)}*\\.`;
@@ -695,19 +669,6 @@ async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_
 async function renderUserAiHistoryPage(ctx, targetUserId, page = 1, isEdit = false) {
   const pageSize = 10;
   const { results, total } = await getAiHistoryByUserId(targetUserId, page, pageSize);
-
-const AUTO_DELETE_MS = 20 * 60 * 1000;
-
-async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
-  const sent = await ctx.reply(text, extra);
-  if (sent?.chat?.id && sent?.message_id) {
-    const timer = setTimeout(() => {
-      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
-    }, delayMs);
-    if (timer.unref) timer.unref();
-  }
-  return sent;
-}
 
   if (total === 0) {
     const text = `📭 No AI questions found for user ID \`${targetUserId}\`\\.`;
@@ -2201,20 +2162,7 @@ bot.on('text', async (ctx) => {
     const isUserAdmin = isAdmin(ctx.from?.id);
     const { results, total } = await searchUnifiedStudents(input, 1, 10, isUserAdmin);
 
-  const AUTO_DELETE_MS = 20 * 60 * 1000;
-
-async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
-  const sent = await ctx.reply(text, extra);
-  if (sent?.chat?.id && sent?.message_id) {
-    const timer = setTimeout(() => {
-      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
-    }, delayMs);
-    if (timer.unref) timer.unref();
-  }
-  return sent;
-}
-
-  if (total === 0) {
+    if (total === 0) {
       return ctx.reply(`❌ No students found matching: *${input}*`, {
         parse_mode: 'Markdown',
         ...getMainMenu(ctx.from?.id)
