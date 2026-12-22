@@ -216,13 +216,15 @@ def _send_tg(token: str, chat_id: str | int, text: str, parse_mode: str | None =
 
 def _notify_telegram_after_publish(conn: psycopg.Connection, release_id: str, meta: dict) -> None:
     bot_token = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_ALERT_BOT_TOKEN") or "").strip()
-    if bot_token:
-        with conn.cursor() as cur:
-            cur.execute("SELECT user_id FROM whitelist")
-            user_ids = [r[0] for r in cur.fetchall()]
+    admin_chat = (
+        os.environ.get("TELEGRAM_ALERT_CHAT_ID")
+        or os.environ.get("ADMIN_CHAT_ID")
+        or os.environ.get("ADMIN_ID")
+        or ""
+    ).strip()
+    if bot_token and admin_chat:
         msg = "The results for this semester has been published and updates in the resbot and reseye.onrender.com"
-        for uid in user_ids:
-            _send_tg(bot_token, uid, msg)
+        _send_tg(bot_token, admin_chat, msg)
 
     alert_token = (os.environ.get("TELEGRAM_ALERT_BOT_TOKEN") or "").strip()
     alert_chat = (os.environ.get("TELEGRAM_ALERT_CHAT_ID") or "").strip()
