@@ -1,6 +1,9 @@
 import { getByScholarNo, searchUnifiedStudents, logSearch, isSpecialScholar, getHistoryByScholarNo, extractFailedSubjects } from '../core/query.js';
 import { getDb } from '../core/db.js';
+import { prisma } from '../core/prisma.js';
 import { getRegistrationDetails } from './identityService.js';
+
+const SCRAPING_REVOKE_MSG = 'Access to the use of service has been revoked due to scrapping. It is strictly against policy. If you think this is a mistake dm adminstrator on telegram or insta. Username is @bru_fu02';
 
 export function serializeStudent(student, user) {
   if (!student) return null;
@@ -15,7 +18,29 @@ import { illusionService } from './illusionService.js';
 // userId -> Array<{ scholarNo: string, timestamp: number, found: boolean }>
 const enumerationTracker = new Map();
 
-function trackLookup(userId, scholarNo, found) {
+async function revokeForScraping(userId, reason, recentQueries) {
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      status: 'BLOCKED',
+      blockedReason: SCRAPING_REVOKE_MSG,
+      blockedAt: new Date()
+    }
+  }).catch(() => {});
+  await prisma.session.deleteMany({ where: { userId } }).catch(() => {});
+  alertService.create('ENUMERATION', userId, {
+    actionTaken: 'ACCOUNT BLOCKED & SESSIONS REVOKED',
+    reason,
+    recentQueries
+  }).catch(() => {});
+  const err = new Error(SCRAPING_REVOKE_MSG);
+  err.statusCode = 403;
+  err.code = 'ACCOUNT_REVOKED';
+  throw err;
+}
+
+async function trackLookup(userId, scholarNo, found, role = 'USER') {
+  if (role === 'ADMIN') return;
   const now = Date.now();
   const windowMs = 10 * 60 * 1000; // 10 minutes
 
@@ -32,11 +57,11 @@ function trackLookup(userId, scholarNo, found) {
     // 1. High not-found ratio (>50% over >= 10 lookups)
     const notFoundCount = entries.filter(e => !e.found).length;
     if (notFoundCount / entries.length > 0.5) {
-      alertService.create('ENUMERATION', userId, {
-        reason: `High failure ratio: ${notFoundCount}/${entries.length} lookups not found in 10 minutes`,
-        recentQueries: entries.map(e => e.scholarNo)
-      }).catch(() => {});
-      return;
+      await revokeForScraping(
+        userId,
+        `High failure ratio: ${notFoundCount}/${entries.length} lookups not found in 10 minutes`,
+        entries.map(e => e.scholarNo)
+      );
     }
   }
 
@@ -57,10 +82,11 @@ function trackLookup(userId, scholarNo, found) {
     }
 
     if (nearSequentialCount >= 8) {
-      alertService.create('ENUMERATION', userId, {
-        reason: `Sequential scanning detected: ${nearSequentialCount} near-sequential lookups in 10 minutes`,
-        recentQueries: entries.map(e => e.scholarNo)
-      }).catch(() => {});
+      await revokeForScraping(
+        userId,
+        `Sequential scanning detected: ${nearSequentialCount} near-sequential lookups in 10 minutes`,
+        entries.map(e => e.scholarNo)
+      );
     }
   }
 }
@@ -106,7 +132,7 @@ export const studentService = {
     const student = await getByScholarNo(cleanNo);
 
     if (!student) {
-      trackLookup(user.id, cleanNo, false);
+      await trackLookup(user.id, cleanNo, false, user.role);
 
       // Fallback: Check registration data for ADMIN
       if (user.role === 'ADMIN') {
@@ -138,7 +164,7 @@ export const studentService = {
       throw notFoundErr;
     }
 
-    trackLookup(user.id, cleanNo, true);
+    await trackLookup(user.id, cleanNo, true, user.role);
 
     // 3. Special scholar surveillance check
     const isSpecial = await isSpecialScholar(cleanNo);

@@ -236,6 +236,7 @@ export async function formatTelegramAlertMessage(kind, webUserId, details = {}) 
     msg += `\n📌 <b>PINNED MONITORED SCHOLAR:</b> <code>${details.scholarNo || 'N/A'}</code>\n`;
   } else if (kind === 'ENUMERATION') {
     msg += `\n📋 <b>ENUMERATION PATTERN:</b>\n`;
+    if (details.actionTaken) msg += `• <b>Action Taken:</b> ${details.actionTaken}\n`;
     if (details.reason) msg += `• <b>Reason:</b> ${details.reason}\n`;
     if (details.recentQueries && Array.isArray(details.recentQueries)) {
       msg += `• <b>Probed Numbers:</b> <code>${details.recentQueries.slice(0, 10).join(', ')}</code>\n`;

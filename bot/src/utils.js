@@ -252,10 +252,42 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000);
 
+const botEnumTracker = new Map();
+
+function trackBotLookup(userId, scholarNo) {
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const entries = (botEnumTracker.get(userId) || []).filter(e => now - e.timestamp < windowMs);
+  entries.push({ scholarNo: String(scholarNo).trim().toUpperCase(), timestamp: now });
+  botEnumTracker.set(userId, entries);
+
+  if (entries.length >= 15) {
+    const numericParts = entries
+      .map(e => {
+        const m = e.scholarNo.match(/\d+$/);
+        return m ? parseInt(m[0], 10) : null;
+      })
+      .filter(n => n !== null);
+    let nearSeq = 0;
+    for (let i = 1; i < numericParts.length; i++) {
+      if (Math.abs(numericParts[i] - numericParts[i - 1]) <= 20) nearSeq++;
+    }
+    if (nearSeq >= 8) {
+      return {
+        scraping: true,
+        reason: `Sequential scanning detected: ${nearSeq} near-sequential lookups in 10 minutes`,
+        recentQueries: entries.map(e => e.scholarNo),
+      };
+    }
+  }
+  return { scraping: false };
+}
+
 module.exports = {
   isScholarNumber,
   isAllowed,
   checkRateLimit,
+  trackBotLookup,
   getWhitelist,
   addToWhitelist,
   removeFromWhitelist,

@@ -8,7 +8,7 @@ const express = require('express');
 const { initSchema, setDbGetter } = require('./db');
 const { getByScholarNo, searchByName, searchUnifiedStudents, getByCallback, logSearch, getSearchHistory, getAllSearchHistory, getHistoryByFilter, getHistoryByScholarNo, getHistoryByUserId, getAiHistoryByFilter, getAiHistoryByUserId, getUnratedAiQueries, getAiQueryById, rateAiQuery, addFeedbackCorrection } = require('./query');
 const { formatStudent, formatRegistrationOnly, escape } = require('./formatter');
-const { isScholarNumber, isAllowed, checkRateLimit, getWhitelist, addToWhitelist, removeFromWhitelist, isSpecialScholar, addSpecialScholar, removeSpecialScholar, getSpecialScholars, loadSpecialScholarsCache } = require('./utils');
+const { isScholarNumber, isAllowed, checkRateLimit, trackBotLookup, getWhitelist, addToWhitelist, removeFromWhitelist, isSpecialScholar, addSpecialScholar, removeSpecialScholar, getSpecialScholars, loadSpecialScholarsCache } = require('./utils');
 const { getRegistrationByScholarNo, searchRegistrationByName, loadRegistrationData, setRegistrationProvider } = require('./registration');
 const { handleNLQ, handleDebugIntent } = require('../nlq');
 const { getRemainingDailyQueries } = require('../nlq/rateLimiter');
@@ -76,11 +76,32 @@ bot.use(async (ctx, next) => {
 // MIDDLEWARE: Rate Limiting
 // ─────────────────────────────────────────────
 
-bot.use((ctx, next) => {
+bot.use(async (ctx, next) => {
   // Skip rate limit for callback queries (button clicks) — they don't query the DB multiple times
   if (ctx.callbackQuery) return next();
 
   const userId = ctx.from?.id;
+  const text = ctx.message?.text?.trim();
+  if (text && isScholarNumber(text) && String(userId) !== String(ADMIN_ID)) {
+    const check = trackBotLookup(userId, text);
+    if (check.scraping) {
+      await removeFromWhitelist(userId).catch(() => {});
+      const uname = ctx.from?.username ? `@${ctx.from.username}` : 'N/A';
+      const name = [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(' ') || 'Unknown';
+      const alertMsg =
+        `⚠️ <b>[ResBot] SCRAPING REVOCATION</b>\n` +
+        `─────────────────────────\n` +
+        `👤 <b>${name}</b> (<code>${userId}</code> · ${uname})\n` +
+        `• <b>Action Taken:</b> WHITELIST REVOKED\n` +
+        `• <b>Reason:</b> ${check.reason}\n` +
+        `• <b>Probed:</b> <code>${check.recentQueries.slice(-10).join(', ')}</code>`;
+      if (ADMIN_ID) {
+        bot.telegram.sendMessage(ADMIN_ID, alertMsg, { parse_mode: 'HTML' }).catch(() => {});
+      }
+      return ctx.reply('Access to the use of service has been revoked due to scrapping. It is strictly against policy. If you think this is a mistake dm adminstrator on telegram or insta. Username is @bru_fu02');
+    }
+  }
+
   const { allowed, remaining } = checkRateLimit(userId);
 
   if (!allowed) {
