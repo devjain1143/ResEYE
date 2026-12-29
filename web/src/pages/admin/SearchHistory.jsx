@@ -75,7 +75,7 @@ export default function SearchHistory() {
           </div>
 
           <div className="flex items-center space-x-2">
-            <span className="text-white/50">OPERATOR ID:</span>
+            <span className="text-white/50">FILTER:</span>
             <input
               type="text"
               placeholder="FILTER BY USER ID..."
@@ -154,7 +154,7 @@ export default function SearchHistory() {
       )}
 
       {/* Pagination */}
-      {data.totalPages > 1 && (
+      {data.results.length > 0 && (
         <div className="flex justify-between items-center border border-white/20 p-3 bg-black text-xs">
           <button
             disabled={page <= 1}
@@ -164,10 +164,10 @@ export default function SearchHistory() {
             &lt; PREV
           </button>
           <span className="text-white/60">
-            PAGE {page} OF {data.totalPages}
+            PAGE {page} OF {data.totalPages || 1}
           </span>
           <button
-            disabled={page >= data.totalPages}
+            disabled={page >= (data.totalPages || 1)}
             onClick={() => fetchHistory(page + 1, range, userId)}
             className="border border-white/30 px-3 py-1 hover:border-white disabled:opacity-20"
           >

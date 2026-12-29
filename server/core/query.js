@@ -296,8 +296,16 @@ export async function getSearchHistory({ range = 'all', userId = null, webUserId
 
   const targetUser = webUserId || userId;
   if (targetUser) {
-    params.push(targetUser);
-    conditions.push(`(web_user_id = $${params.length} OR CAST(user_id AS TEXT) = $${params.length})`);
+    if (isAdmin && !webUserId) {
+      params.push(targetUser);
+      const exactIdx = params.length;
+      params.push(`%${targetUser.toLowerCase()}%`);
+      const likeIdx = params.length;
+      conditions.push(`(web_user_id = $${exactIdx} OR CAST(user_id AS TEXT) = $${exactIdx} OR LOWER(COALESCE(username, '')) LIKE $${likeIdx} OR LOWER(COALESCE(first_name, '')) LIKE $${likeIdx} OR LOWER(COALESCE(student_name, '')) LIKE $${likeIdx} OR LOWER(COALESCE(scholar_no, '')) LIKE $${likeIdx})`);
+    } else {
+      params.push(targetUser);
+      conditions.push(`(web_user_id = $${params.length} OR CAST(user_id AS TEXT) = $${params.length})`);
+    }
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -490,8 +498,16 @@ export async function getAiHistoryByFilter({ range = 'all', userId = null, webUs
 
   const targetUser = webUserId || userId;
   if (targetUser) {
-    params.push(targetUser);
-    conditions.push(`(web_user_id = $${params.length} OR CAST(user_id AS TEXT) = $${params.length})`);
+    if (isAdmin && !webUserId) {
+      params.push(targetUser);
+      const exactIdx = params.length;
+      params.push(`%${targetUser.toLowerCase()}%`);
+      const likeIdx = params.length;
+      conditions.push(`(web_user_id = $${exactIdx} OR CAST(user_id AS TEXT) = $${exactIdx} OR LOWER(COALESCE(username, '')) LIKE $${likeIdx} OR LOWER(COALESCE(first_name, '')) LIKE $${likeIdx} OR LOWER(COALESCE(student_name, '')) LIKE $${likeIdx} OR LOWER(COALESCE(scholar_no, '')) LIKE $${likeIdx})`);
+    } else {
+      params.push(targetUser);
+      conditions.push(`(web_user_id = $${params.length} OR CAST(user_id AS TEXT) = $${params.length})`);
+    }
   }
 
   if (rating) {
