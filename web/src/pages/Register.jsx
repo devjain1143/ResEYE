@@ -208,7 +208,7 @@ export default function Register() {
                 options={{
                   action: 'register',
                   theme: 'dark',
-                  appearance: isMobile ? 'always' : 'interaction-only',
+                  appearance: 'always',
                   size: isMobile ? 'flexible' : 'normal'
                 }}
                 onSuccess={(t) => {

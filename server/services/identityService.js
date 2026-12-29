@@ -181,27 +181,30 @@ export async function formatTelegramAlertMessage(kind, webUserId, details = {}) 
   else if (kind === 'ENUMERATION') headerIcon = '⚠️';
   else if (kind.includes('SWEEP')) headerIcon = '⚡';
 
-  let msg = `${headerIcon} <b>[ResEYE TELEMETRY] ${kind}</b>\n`;
-  msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+  let msg = `${headerIcon} <b>[ResEYE] ${kind}</b>\n`;
+  msg += `─────────────────────────\n`;
 
   // User Identification Section
-  msg += `👤 <b>OPERATOR IDENTIFIED:</b>\n`;
   if (identity && identity.identified) {
-    msg += `• <b>Name:</b> ${identity.realName}\n`;
-    msg += `• <b>Scholar No:</b> <code>${identity.scholarNo}</code>\n`;
-    if (identity.fatherName) msg += `• <b>Father's Name:</b> ${identity.fatherName}\n`;
-    if (identity.category) msg += `• <b>Category:</b> ${identity.category}\n`;
-    if (identity.phone) msg += `• <b>Phone:</b> ${identity.phone}\n`;
-    if (identity.email) msg += `• <b>Institute Email:</b> <code>${identity.email}</code>\n`;
-    if (identity.personalEmail) msg += `• <b>Personal Email:</b> ${identity.personalEmail}\n`;
-    if (identity.address) msg += `• <b>Address:</b> ${identity.address}\n`;
-    if (identity.username) msg += `• <b>Username:</b> @${identity.username}\n`;
+    msg += `👤 <b>${identity.realName}</b> (<code>${identity.scholarNo}</code>)\n`;
+    const meta = [
+      identity.fatherName ? `S/O ${identity.fatherName}` : null,
+      identity.category || null,
+    ].filter(Boolean).join(' · ');
+    if (meta) msg += `   ${meta}\n`;
+    const contact = [
+      identity.phone ? `📞 ${identity.phone}` : null,
+      identity.email ? `<code>${identity.email}</code>` : null,
+      identity.personalEmail || null,
+    ].filter(Boolean).join(' | ');
+    if (contact) msg += `   ${contact}\n`;
+    if (identity.address) msg += `   📍 ${identity.address}\n`;
+    if (identity.username) msg += `   🔗 @${identity.username}\n`;
   } else if (identity && identity.email) {
-    msg += `• <b>Email:</b> <code>${identity.email}</code>\n`;
-    if (identity.scholarNo) msg += `• <b>Scholar No:</b> <code>${identity.scholarNo}</code>\n`;
-    if (identity.username) msg += `• <b>Username:</b> @${identity.username}\n`;
+    msg += `👤 <code>${identity.email}</code>${identity.scholarNo ? ` (<code>${identity.scholarNo}</code>)` : ''}\n`;
+    if (identity.username) msg += `   🔗 @${identity.username}\n`;
   } else {
-    msg += `• <b>ID:</b> <code>${webUserId || 'Unauthenticated / System'}</code>\n`;
+    msg += `👤 <code>${webUserId || 'Unauthenticated / System'}</code>\n`;
   }
 
   // Kind-specific Target Details

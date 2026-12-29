@@ -20,6 +20,6 @@ token = auth_res.json()["access_token"]
 
 headers = {"Accept": "application/json, text/plain, */*", "Authorization": f"bearer {token}"}
 
-for pid in range(55431, 56431, 10):
+for pid in range(58347 , 58447, 3):
     r = requests.get(f"{BASE_URL}{pid}", headers=headers, timeout=30)
     print(f"id={pid} -> HTTP {r.status_code} ({r.status_code == 200})")

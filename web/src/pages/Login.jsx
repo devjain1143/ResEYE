@@ -370,7 +370,7 @@ export default function Login({ onAuthSuccess }) {
                 options={{
                   action: 'login',
                   theme: 'dark',
-                  appearance: isMobile ? 'always' : 'interaction-only',
+                  appearance: 'always',
                   size: isMobile ? 'flexible' : 'normal'
                 }}
                 onSuccess={(t) => {
