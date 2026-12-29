@@ -1,6 +1,6 @@
 import { getByScholarNo, searchUnifiedStudents, logSearch, isSpecialScholar, getHistoryByScholarNo, extractFailedSubjects } from '../core/query.js';
 import { getDb } from '../core/db.js';
-import { prisma } from '../core/prisma.js';
+import prisma from '../kit/lib/prisma.js';
 import { getRegistrationDetails } from './identityService.js';
 
 const SCRAPING_REVOKE_MSG = 'Access to the use of service has been revoked due to scrapping. It is strictly against policy. If you think this is a mistake dm adminstrator on telegram or insta. Username is @bru_fu02';
