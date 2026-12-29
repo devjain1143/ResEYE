@@ -377,7 +377,8 @@ export async function getSearchHistory({ range = 'all', userId = null, webUserId
     return clean;
   }));
 
-  return { results, total };
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return { results, total, page, totalPages };
 }
 
 export async function getHistoryByScholarNo(scholarNo) {
@@ -550,7 +551,8 @@ export async function getAiHistoryByFilter({ range = 'all', userId = null, webUs
     return clean;
   });
 
-  return { results, total };
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return { results, total, page, totalPages };
 }
 
 export async function getUnratedAiQueries(page = 1, pageSize = 1) {
@@ -584,7 +586,8 @@ export async function getUnratedAiQueries(page = 1, pageSize = 1) {
     return clean;
   });
 
-  return { results, total };
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return { results, total, page, totalPages };
 }
 
 export async function getAiQueryById(id) {
