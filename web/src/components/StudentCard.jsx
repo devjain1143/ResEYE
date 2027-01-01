@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { api } from '../api';
+import React, { useState, useEffect } from 'react';
+import { api, apiDownload } from '../api';
 import Mark from '../marks/Mark';
 
 // Section 9.4: Student subject file - NOT a card
@@ -21,6 +21,61 @@ export default function StudentCard({ student, isAdmin = false, onTrackUpdated, 
   const [pinned, setPinned] = useState(Boolean(student.isPinned));
   const [pinLoading, setPinLoading] = useState(false);
   const [pinMsg, setPinMsg] = useState('');
+  const [availableSemesters, setAvailableSemesters] = useState([]);
+  const [pdfQuota, setPdfQuota] = useState(null);
+  const [pdfLoadingSem, setPdfLoadingSem] = useState(null);
+  const [pdfStatus, setPdfStatus] = useState(null); // { type: 'ok' | 'err', text: string, fileName?: string }
+
+  useEffect(() => {
+    let active = true;
+    if (!student?.scholarNo) return;
+    setAvailableSemesters([]);
+    setPdfStatus(null);
+    api(`/pdfs/availability/${encodeURIComponent(student.scholarNo)}`)
+      .then((res) => {
+        if (!active || !res?.data) return;
+        setAvailableSemesters(res.data.availableSemesters || []);
+        setPdfQuota(res.data.quota || null);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [student?.scholarNo]);
+
+  const handleDownloadPdf = async (semNum) => {
+    setPdfLoadingSem(semNum);
+    setPdfStatus(null);
+    try {
+      const reqRes = await api('/pdfs/request', {
+        method: 'POST',
+        body: { scholarNo: student.scholarNo, semester: semNum },
+      });
+      const { token, fileName, quota } = reqRes.data;
+      if (quota) setPdfQuota(quota);
+      setPdfStatus({
+        type: 'ok',
+        text: `SEM ${semNum} FILE GENERATED: ${fileName}`,
+        fileName,
+      });
+
+      const { blob } = await apiDownload(`/pdfs/download/${encodeURIComponent(token)}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      // Refresh quota after download
+      const qRes = await api('/pdfs/quota').catch(() => null);
+      if (qRes?.data) setPdfQuota(qRes.data);
+    } catch (err) {
+      setPdfStatus({ type: 'err', text: `FAULT: ${err.message || 'PDF download failed.'}` });
+    } finally {
+      setPdfLoadingSem(null);
+    }
+  };
 
   if (!student) return null;
 
@@ -210,9 +265,28 @@ export default function StudentCard({ student, isAdmin = false, onTrackUpdated, 
         </div>
 
         {/* Semester performance ledger - section 9.4 */}
-        <div className="font-terminal text-xs tracking-widest mb-3" style={{ color: 'var(--bone-35)' }} data-corruptible>
-          SEMESTER PERFORMANCE LEDGER
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div className="font-terminal text-xs tracking-widest" style={{ color: 'var(--bone-35)' }} data-corruptible>
+            SEMESTER PERFORMANCE LEDGER
+          </div>
+          {pdfQuota && (
+            <div className="font-mono text-[11px] tracking-wider" style={{ color: 'var(--bone-60)' }}>
+              DAILY PDF QUOTA: {pdfQuota.remaining} / {pdfQuota.limit} REMAINING
+            </div>
+          )}
         </div>
+
+        {pdfStatus && (
+          <div
+            className={`mb-3 px-3 py-2 font-mono text-xs border ${
+              pdfStatus.type === 'err'
+                ? 'border-white bg-white text-black font-bold'
+                : 'border-white/40 bg-white/5 text-white'
+            }`}
+          >
+            {pdfStatus.text}
+          </div>
+        )}
 
         <div className="space-y-1">
           {Array.from({ length: 8 }, (_, idx) => {
@@ -224,6 +298,8 @@ export default function StudentCard({ student, isAdmin = false, onTrackUpdated, 
             const failedSubjects = semData ? (semData.failedSubjects || parseFailedSubjects(semData.result)) : [];
             const status = semData ? getStatusLabel(semData.result, failedSubjects) : 'NO SIGNAL';
             const statusStyle = semData ? getStatusStyle(semData.result) : { color: 'var(--bone-35)' };
+            const hasPdf = availableSemesters.includes(semNum);
+            const isDownloading = pdfLoadingSem === semNum;
 
             return (
               <div key={semNum} className="py-0.5">
@@ -237,6 +313,17 @@ export default function StudentCard({ student, isAdmin = false, onTrackUpdated, 
                   </span>
                   <span style={{ width: '16px', display: 'inline-block', flexShrink: 0 }} />
                   <span style={statusStyle} className="text-right">{status}</span>
+                  {hasPdf && (
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPdf(semNum)}
+                      disabled={isDownloading || (pdfQuota && pdfQuota.remaining <= 0)}
+                      className="ml-3 font-mono text-[11px] px-2 py-0.5 border border-white/40 hover:border-white hover:bg-white hover:text-black transition-colors disabled:opacity-30 flex-shrink-0"
+                      title={`Download Semester ${semNum} Result PDF`}
+                    >
+                      {isDownloading ? '[ ... ]' : '[ PDF ]'}
+                    </button>
+                  )}
                 </div>
                 {failedSubjects.length > 0 && (
                   <div className="mt-1 ml-4 pl-3 py-1 bg-white/5 border-l-2 border-white font-mono text-xs flex flex-wrap items-center gap-1.5">

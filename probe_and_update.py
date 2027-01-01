@@ -64,8 +64,8 @@ UPSERT_SQL = """
 if len(sys.argv) > 1 and Path(sys.argv[1]).is_file():
     target_ids = [int(line.strip()) for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if line.strip().isdigit()]
 else:
-    start_id = int(sys.argv[1]) if len(sys.argv) > 1 else 58447
-    end_id = int(sys.argv[2]) if len(sys.argv) > 2 else 59447
+    start_id = int(sys.argv[1]) if len(sys.argv) > 1 else 58999
+    end_id = int(sys.argv[2]) if len(sys.argv) > 2 else 60000
     target_ids = list(range(start_id, end_id))
 workers = int(os.environ.get("PROBE_WORKERS", "8"))
 
@@ -74,8 +74,8 @@ auth_res = requests.post(
     headers={"Accept": "application/json, text/plain, */*", "Content-Type": "application/x-www-form-urlencoded"},
     data={
         "grant_type": "password",
-        "username": os.environ["UPSTREAM_USERNAME"],
-        "password": os.environ["UPSTREAM_PASSWORD"],
+        "username": "devjain11443@gmail.com",
+        "password": "Devjain@123456",
         "usertype": "Student",
     },
     timeout=30,
@@ -123,7 +123,12 @@ def _clean_val(col: str, val):
     return str(val).strip()
 
 
-db_url = os.environ.get("RESBOT_DATABASE_URL") or os.environ["DATABASE_URL"]
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+
+raw_db_url = os.environ.get("RESBOT_DATABASE_URL") or os.environ["DATABASE_URL"]
+_u = urlparse(raw_db_url)
+_q = [(k, v) for k, v in parse_qsl(_u.query, keep_blank_values=True) if k.lower() != "schema"]
+db_url = urlunparse(_u._replace(query=urlencode(_q)))
 found_ids = []
 upserted = 0
 

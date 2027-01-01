@@ -11,6 +11,7 @@ dotenv.config({ override: true });
 
 import { initSchema, getDb } from './core/db.js';
 import { initIllusionCache } from './services/illusionService.js';
+import { googleDriveService } from './services/googleDriveService.js';
 import { releaseDetectorService } from './services/releaseDetectorService.js';
 import { loadRegistrationData, getRegistrationByScholarNo, searchRegistrationByName } from './core/registration.js';
 import passport from './kit/passport.js';
@@ -21,6 +22,7 @@ import aiRouter from './routes/ai.js';
 import meRouter from './routes/me.js';
 import announcementsRouter from './routes/announcements.js';
 import favoritesRouter from './routes/favorites.js';
+import pdfsRouter from './routes/pdfs.js';
 import adminRouter from './routes/admin/index.js';
 import { authenticate } from './middleware/authenticate.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
@@ -76,6 +78,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/human', humanRouter);
 app.use('/api/students', studentsRouter);
 app.use('/api/favorites', favoritesRouter);
+app.use('/api/pdfs', pdfsRouter);
 app.use('/api/ai', aiRouter);
 app.use('/api/me', meRouter);
 app.use('/api/announcements', announcementsRouter);
@@ -199,6 +202,9 @@ async function startServer() {
     app.listen(PORT, () => {
       console.log(`[ResEYE] Server active on port ${PORT}`);
       releaseDetectorService.startReleaseDetector();
+      if (googleDriveService.isConfigured()) {
+        googleDriveService.getIndex().catch((e) => console.warn('[Drive] Warmup notice:', e.message));
+      }
     });
   } catch (err) {
     console.error('[ResEYE] Fatal startup failure:', err);

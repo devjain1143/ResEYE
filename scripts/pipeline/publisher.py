@@ -197,6 +197,7 @@ def run_publication(conn: psycopg.Connection, release_id: str) -> dict:
     print(f"[publication] release={release_id} published atomically: {publication_meta}")
 
     _notify_telegram_after_publish(conn, release_id, publication_meta)
+    _verify_next_100_ids(publication_meta)
     return publication_meta
 
 
@@ -252,3 +253,51 @@ def _notify_telegram_after_publish(conn: psycopg.Connection, release_id: str, me
             f"Unprocessed/failed extraction IDs: <code>{', '.join(failed_proc) if failed_proc else 'none'}</code>"
         )
         _send_tg(alert_token, alert_chat, report, parse_mode="HTML")
+
+
+def _verify_next_100_ids(meta: dict) -> None:
+    last_id = meta.get("last_pdf_id")
+    if last_id is None:
+        return
+    username = (os.environ.get("UPSTREAM_USERNAME") or "").strip()
+    password = (os.environ.get("UPSTREAM_PASSWORD") or "").strip()
+    form_no = (os.environ.get("UPSTREAM_FORM_NO") or "250158").strip()
+    auth_url = (os.environ.get("UPSTREAM_AUTH_URL") or "https://academic.iiitbhopal.ac.in/abctdefoghikjklemnoncba").strip()
+    base_url = (os.environ.get("UPSTREAM_BASE_URL") or "https://academic.iiitbhopal.ac.in/api/StudentPortal/GetMarkSheetPdf").strip()
+    if not (username and password):
+        return
+
+    try:
+        auth_res = requests.post(
+            auth_url,
+            headers={"Accept": "application/json, text/plain, */*", "Content-Type": "application/x-www-form-urlencoded"},
+            data={"grant_type": "password", "username": username, "password": password, "usertype": "Student"},
+            timeout=20,
+        )
+        auth_res.raise_for_status()
+        token = auth_res.json().get("access_token")
+        if not token:
+            return
+    except Exception:
+        return
+
+    start_id = int(last_id) + 1
+    found_200 = []
+    headers = {"Accept": "application/json, text/plain, */*", "Authorization": f"bearer {token}"}
+    for pid in range(start_id, start_id + 100):
+        try:
+            r = requests.get(f"{base_url}?FormNo={form_no}&id={pid}", headers=headers, timeout=15)
+            if r.status_code == 200:
+                found_200.append(pid)
+        except Exception:
+            pass
+
+    alert_token = (os.environ.get("TELEGRAM_ALERT_BOT_TOKEN") or "").strip()
+    alert_chat = (os.environ.get("TELEGRAM_ALERT_CHAT_ID") or "").strip()
+    if alert_token and alert_chat:
+        summary = (
+            f"<b>Post-Pipeline 100-ID Verification</b>\n"
+            f"Probed: <code>{start_id}..{start_id + 99}</code>\n"
+            f"HTTP 200 found: <code>{', '.join(map(str, found_200)) if found_200 else 'none'}</code>"
+        )
+        _send_tg(alert_token, alert_chat, summary, parse_mode="HTML")

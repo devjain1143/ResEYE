@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Turnstile } from '@marsidev/react-turnstile';
-import { api } from '../api';
+import { api, apiDownload } from '../api';
 import StudentCard from '../components/StudentCard';
 import Mark from '../marks/Mark';
 
@@ -61,6 +61,23 @@ export default function Search({ user }) {
   const [aiQuota, setAiQuota] = useState(null);
   const [aiError, setAiError] = useState('');
 
+  // Result PDFs state
+  const [pdfScholar, setPdfScholar] = useState('');
+  const [pdfMatches, setPdfMatches] = useState(null);
+  const [pdfAvail, setPdfAvail] = useState(null);
+  const [pdfQuota, setPdfQuota] = useState(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfDownloadingKey, setPdfDownloadingKey] = useState(null);
+  const [pdfResult, setPdfResult] = useState(null);
+  const [pdfError, setPdfError] = useState('');
+
+  const fetchPdfQuota = async () => {
+    try {
+      const res = await api('/pdfs/quota');
+      if (res.data) setPdfQuota(res.data);
+    } catch {}
+  };
+
   const fetchAiQuota = async () => {
     try {
       const res = await api('/ai/quota');
@@ -79,6 +96,7 @@ export default function Search({ user }) {
 
   useEffect(() => {
     fetchAiQuota();
+    fetchPdfQuota();
     fetchPinnedIds();
     triggerBackgroundCaptcha();
   }, [activeTab]);
@@ -217,6 +235,95 @@ export default function Search({ user }) {
     }
   };
 
+  const loadPdfAvailability = async (scholarNo) => {
+    const cleanNo = (scholarNo || '').trim().toUpperCase();
+    const res = await api(`/pdfs/availability/${encodeURIComponent(cleanNo)}`);
+    setPdfAvail(res.data);
+    setPdfMatches(null);
+    if (res.data?.quota) setPdfQuota(res.data.quota);
+  };
+
+  const handlePdfCheck = async (e) => {
+    if (e) e.preventDefault();
+    const q = pdfScholar.trim();
+    if (!q) return;
+
+    if (verificationPromiseRef.current) {
+      try {
+        await verificationPromiseRef.current;
+      } catch {}
+    }
+
+    setPdfLoading(true);
+    setPdfError('');
+    setPdfResult(null);
+    setPdfAvail(null);
+    setPdfMatches(null);
+
+    try {
+      const isScholar = /^\d{2}[A-Za-z0-9]{4,12}$/i.test(q);
+      if (isScholar) {
+        await loadPdfAvailability(q);
+      } else {
+        const searchRes = await api(`/pdfs/search?q=${encodeURIComponent(q)}`);
+        const data = searchRes.data;
+        if (!data || data.total === 0) {
+          setPdfError(`No students found matching "${q}".`);
+        } else if (data.total === 1 && data.results.length === 1) {
+          await loadPdfAvailability(data.results[0].scholarNo);
+        } else {
+          setPdfMatches(data);
+        }
+      }
+    } catch (err) {
+      setPdfError(err.message || 'Failed to check PDF availability.');
+      setPdfAvail(null);
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
+  const handlePdfRequestDownload = async (scholarNo, semester, fileIndex = 0) => {
+    const cleanNo = (scholarNo || '').trim().toUpperCase();
+    if (!cleanNo) return;
+
+    if (verificationPromiseRef.current) {
+      try {
+        await verificationPromiseRef.current;
+      } catch {}
+    }
+
+    const dlKey = `${semester}:${fileIndex}`;
+    setPdfDownloadingKey(dlKey);
+    setPdfError('');
+    setPdfResult(null);
+    try {
+      const reqRes = await api('/pdfs/request', {
+        method: 'POST',
+        body: { scholarNo: cleanNo, semester, fileIndex },
+      });
+      const { token, fileName, randomName, quota } = reqRes.data;
+      if (quota) setPdfQuota(quota);
+      setPdfResult({ scholarNo: cleanNo, semester, fileName, randomName });
+
+      const { blob } = await apiDownload(`/pdfs/download/${encodeURIComponent(token)}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
+      await fetchPdfQuota();
+    } catch (err) {
+      setPdfError(err.message || 'PDF download failed.');
+    } finally {
+      setPdfDownloadingKey(null);
+    }
+  };
+
   const exampleQueries = [
     'who topped 2nd sem in ece-28?',
     'average CPI of cse-26',
@@ -274,6 +381,20 @@ export default function Search({ user }) {
           }}
         >
           THE ARCHIVE SPEAKS
+        </button>
+        <button
+          onClick={() => setActiveTab('pdfs')}
+          className={`text-lg tracking-wider pb-1 transition-colors ${
+            activeTab === 'pdfs'
+              ? 'text-white font-bold'
+              : 'hover:text-white'
+          }`}
+          style={{
+            color: activeTab === 'pdfs' ? undefined : 'var(--bone-35)',
+            borderBottom: activeTab === 'pdfs' ? '2px solid var(--bone-80)' : 'none',
+          }}
+        >
+          RESULT PDFs
         </button>
       </div>
 
@@ -660,6 +781,124 @@ export default function Search({ user }) {
               {aiLoading ? 'TRACKING...' : 'TRANSMIT >>'}
             </button>
           </form>
+        </div>
+      )}
+
+      {/* ─── RESULT PDFs ─── */}
+      {activeTab === 'pdfs' && (
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-6 text-xs">
+            <div className="flex items-center gap-2">
+              <Mark name="flutings" />
+              <span className="font-terminal tracking-wider" style={{ color: 'var(--bone-35)' }}>
+                DAILY PDF DOWNLOADS
+              </span>
+            </div>
+            {pdfQuota && (
+              <span className="font-terminal" style={{ color: 'var(--bone-60)' }}>
+                {pdfQuota.usedToday}/{pdfQuota.limit} USED ({pdfQuota.remaining} REMAINING TODAY)
+              </span>
+            )}
+          </div>
+
+          <form onSubmit={handlePdfCheck} className="mb-8">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-3">
+              <div className="flex items-end gap-3 flex-1">
+                <Mark name="spiral" className="mb-1 flex-shrink-0" />
+                <div className="flex-1">
+                  <label className="input-label">ENTER NAME OR SCHOLAR NO.</label>
+                  <input
+                    type="text"
+                    value={pdfScholar}
+                    onChange={(e) => {
+                      setPdfScholar(e.target.value);
+                      triggerBackgroundCaptcha();
+                    }}
+                    onFocus={triggerBackgroundCaptcha}
+                    placeholder="________"
+                    className="input-underline"
+                    style={{ fontSize: '22px' }}
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={pdfLoading || !pdfScholar.trim()}
+                className="btn-primary flex-shrink-0 w-full sm:w-auto"
+              >
+                {pdfLoading ? 'SCANNING ARCHIVE...' : 'FIND PDFs >>'}
+              </button>
+            </div>
+          </form>
+
+          {pdfError && (
+            <div className="mb-4 px-4 py-2 border border-white bg-white text-black font-mono text-xs font-bold">
+              FAULT: {pdfError}
+            </div>
+          )}
+
+          {pdfResult && (
+            <div className="mb-6 px-4 py-3 border border-white/50 bg-white/5 font-mono text-xs space-y-1">
+              <div className="text-white/60 tracking-widest">PDF DISPATCHED // {pdfResult.scholarNo} // SEM {pdfResult.semester}</div>
+              <div className="text-white font-bold text-sm">
+                GENERATED FILE NAME: {pdfResult.fileName}
+              </div>
+            </div>
+          )}
+
+          {pdfMatches && pdfMatches.results?.length > 0 && (
+            <div className="mb-6 border border-white/20 p-4 bg-white/5">
+              <div className="font-terminal text-xs tracking-widest mb-3" style={{ color: 'var(--bone-60)' }}>
+                SELECT SUBJECT ({pdfMatches.total} FOUND)
+              </div>
+              <div className="space-y-2">
+                {pdfMatches.results.map((stu) => (
+                  <button
+                    key={stu.scholarNo}
+                    type="button"
+                    onClick={() => loadPdfAvailability(stu.scholarNo)}
+                    className="w-full text-left px-3 py-2 border border-white/20 hover:border-white hover:bg-white/10 transition-colors flex flex-wrap items-center justify-between gap-2 font-mono text-xs"
+                  >
+                    <span className="font-bold text-white">{stu.name}</span>
+                    <span className="text-white/60">
+                      {stu.scholarNo} // {stu.degree} // {stu.branch}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {pdfAvail && (
+            <div className="border border-white/20 p-4 bg-white/5">
+              <div className="font-terminal text-xs tracking-widest mb-3" style={{ color: 'var(--bone-60)' }}>
+                AVAILABLE RESULT PDFs // {pdfAvail.scholarNo}
+              </div>
+              {(pdfAvail.availablePdfs?.length || 0) === 0 ? (
+                <div className="font-typewriter text-xs text-white/60">
+                  No result PDFs found in the archive for {pdfAvail.scholarNo}.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {pdfAvail.availablePdfs.map((item) => {
+                    const dlKey = `${item.semester}:${item.index}`;
+                    const busy = pdfDownloadingKey === dlKey;
+                    return (
+                      <button
+                        key={dlKey}
+                        type="button"
+                        disabled={busy || (pdfQuota && pdfQuota.remaining <= 0)}
+                        onClick={() => handlePdfRequestDownload(pdfAvail.scholarNo, item.semester, item.index)}
+                        className="font-mono text-xs px-3 py-2.5 border border-white/50 hover:border-white hover:bg-white hover:text-black text-white transition-colors disabled:opacity-40 text-left"
+                      >
+                        {busy ? 'GENERATING...' : `Sem ${item.semester} ${item.status}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

@@ -48,3 +48,30 @@ export const humanLimiter = rateLimit({
     message: 'Too many human verification attempts.'
   }
 });
+
+export const pdfRequestLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  limit: 8,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => `${req.user?.id || 'anon'}:${getIpKey(req.ip)}`,
+  message: {
+    success: false,
+    code: 'PDF_RATE_LIMIT',
+    message: 'Too many PDF requests. Please wait a few minutes before trying again.'
+  }
+});
+
+export const pdfIpDailyLimiter = rateLimit({
+  windowMs: 24 * 60 * 60 * 1000,
+  limit: parseInt(process.env.PDF_IP_DAILY_LIMIT || '15', 10),
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => getIpKey(req.ip),
+  skip: (req) => req.user?.role === 'ADMIN',
+  message: {
+    success: false,
+    code: 'PDF_IP_QUOTA',
+    message: 'Daily PDF download limit reached for this network.'
+  }
+});

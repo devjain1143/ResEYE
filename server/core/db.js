@@ -247,6 +247,35 @@ export async function initSchema() {
       user_id    BIGINT PRIMARY KEY,
       added_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS pdf_downloads (
+      id             SERIAL PRIMARY KEY,
+      token          VARCHAR(64) UNIQUE NOT NULL,
+      web_user_id    TEXT,
+      tg_user_id     BIGINT,
+      tg_username    TEXT,
+      tg_first_name  TEXT,
+      scholar_no     VARCHAR(50) NOT NULL,
+      student_name   TEXT,
+      semester       INTEGER NOT NULL,
+      status         TEXT,
+      drive_file_id  TEXT NOT NULL,
+      random_name    VARCHAR(16) NOT NULL,
+      source         VARCHAR(16) DEFAULT 'WEB',
+      created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      expires_at     TIMESTAMP NOT NULL,
+      downloaded_at  TIMESTAMP DEFAULT NULL
+    );
+    ALTER TABLE pdf_downloads ALTER COLUMN web_user_id DROP NOT NULL;
+    ALTER TABLE pdf_downloads ADD COLUMN IF NOT EXISTS tg_user_id BIGINT;
+    ALTER TABLE pdf_downloads ADD COLUMN IF NOT EXISTS tg_username TEXT;
+    ALTER TABLE pdf_downloads ADD COLUMN IF NOT EXISTS tg_first_name TEXT;
+    ALTER TABLE pdf_downloads ADD COLUMN IF NOT EXISTS student_name TEXT;
+    ALTER TABLE pdf_downloads ADD COLUMN IF NOT EXISTS status TEXT;
+    ALTER TABLE pdf_downloads ADD COLUMN IF NOT EXISTS source VARCHAR(16) DEFAULT 'WEB';
+    CREATE INDEX IF NOT EXISTS idx_pdf_downloads_user_time ON pdf_downloads(web_user_id, downloaded_at);
+    CREATE INDEX IF NOT EXISTS idx_pdf_downloads_tg_time ON pdf_downloads(tg_user_id, downloaded_at);
+    CREATE INDEX IF NOT EXISTS idx_pdf_downloads_token ON pdf_downloads(token);
   `);
 
   try {

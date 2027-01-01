@@ -4,6 +4,7 @@ if (dns.setDefaultResultOrder) {
   dns.setDefaultResultOrder('ipv4first');
 }
 const { Telegraf, Markup } = require('telegraf');
+const https = require('https');
 const express = require('express');
 const { initSchema, setDbGetter } = require('./db');
 const { getByScholarNo, searchByName, searchUnifiedStudents, getByCallback, logSearch, getSearchHistory, getAllSearchHistory, getHistoryByFilter, getHistoryByScholarNo, getHistoryByUserId, getAiHistoryByFilter, getAiHistoryByUserId, getUnratedAiQueries, getAiQueryById, rateAiQuery, addFeedbackCorrection } = require('./query');
@@ -24,7 +25,13 @@ if (!process.env.BOT_TOKEN && require.main === module) {
   process.exit(1);
 }
 
-const bot = new Telegraf(process.env.BOT_TOKEN || '0:unused');
+const tgAgent = new https.Agent({ keepAlive: false, family: 4 });
+const bot = new Telegraf(process.env.BOT_TOKEN || '0:unused', {
+  telegram: {
+    agent: tgAgent,
+    attachmentAgent: tgAgent
+  }
+});
 const ADMIN_ID = parseInt(process.env.ADMIN_ID || '0', 10);
 
 bot.catch((err, ctx) => {
@@ -145,6 +152,8 @@ const ADMIN_COMMANDS = [
   { command: 'announce', description: 'Broadcast message to users' },
   { command: 'nlq_debug', description: 'Test NLQ intent parsing' },
   { command: 'checkrelease', description: 'Check release detector for probe ID' },
+  { command: 'startdetector', description: 'Activate hourly release detector' },
+  { command: 'stopdetector', description: 'Stop hourly release detector' },
   { command: 'runpipeline', description: 'Trigger GitHub Actions pipeline' }
 ];
 
@@ -234,6 +243,36 @@ bot.hears('🔎 Check Release', async (ctx) => {
     );
   } catch (err) {
     return ctx.reply(`⚠️ Check failed: ${err.message}`);
+  }
+});
+
+bot.command('startdetector', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  try {
+    const { releaseDetectorService } = await import('../../server/services/releaseDetectorService.js');
+    const started = releaseDetectorService.startReleaseDetector(true);
+    return ctx.reply(
+      started
+        ? '✅ *Release Detector Activated*\nProbing 10 IDs/hr (100 IDs every 5h) between 7:00 AM – 7:00 PM IST.'
+        : 'ℹ️ Release Detector is already running.',
+      { parse_mode: 'Markdown' }
+    );
+  } catch (err) {
+    return ctx.reply(`⚠️ Failed to start release detector: ${err.message}`);
+  }
+});
+
+bot.command('stopdetector', async (ctx) => {
+  if (!isAdmin(ctx)) return;
+  try {
+    const { releaseDetectorService } = await import('../../server/services/releaseDetectorService.js');
+    const stopped = releaseDetectorService.stopReleaseDetector();
+    return ctx.reply(
+      stopped ? '🛑 *Release Detector Stopped*' : 'ℹ️ Release Detector was not running.',
+      { parse_mode: 'Markdown' }
+    );
+  } catch (err) {
+    return ctx.reply(`⚠️ Failed to stop release detector: ${err.message}`);
   }
 });
 
@@ -1634,6 +1673,21 @@ async function getStudentAdminKeyboard(scholarNo) {
   return Markup.inlineKeyboard([[btn]]);
 }
 
+async function getStudentCardKeyboard(scholarNo, isUserAdmin = false) {
+  const rows = [
+    [Markup.button.callback('📄 Download Result PDF', `pdf_list:${scholarNo}`)]
+  ];
+  if (isUserAdmin) {
+    const isSpecial = await isSpecialScholar(scholarNo);
+    rows.push([
+      isSpecial
+        ? Markup.button.callback('⭐ Stop Tracking Scholar', `special_rm:${scholarNo}`)
+        : Markup.button.callback('⭐ Track as Special Scholar', `special_add:${scholarNo}`)
+    ]);
+  }
+  return Markup.inlineKeyboard(rows);
+}
+
 async function renderSpecialScholarsMessage(ctx, isEdit = false) {
   try {
     const list = await getSpecialScholars();
@@ -2171,11 +2225,11 @@ bot.on('text', async (ctx) => {
         .catch((err) => console.error('[Search] Background log failed:', err.message));
 
       const reg = isAdmin(ctx.from?.id) ? getRegistrationByScholarNo(student.scholar_no) : null;
-      const adminKeyboard = isAdmin(ctx.from?.id) ? await getStudentAdminKeyboard(student.scholar_no) : null;
+      const cardKeyboard = await getStudentCardKeyboard(student.scholar_no, isAdmin(ctx.from?.id));
       const displayStudent = await applyIllusionToStudent(student, ctx.from?.id);
       return replyWithAutoDelete(ctx, formatStudent(displayStudent, reg), {
         parse_mode: 'MarkdownV2',
-        ...(adminKeyboard || {})
+        ...cardKeyboard
       });
     }
 
@@ -2221,11 +2275,11 @@ bot.on('text', async (ctx) => {
         .catch((err) => console.error('[Search] Background log failed:', err.message));
 
       const reg = isUserAdmin ? getRegistrationByScholarNo(student.scholar_no) : null;
-      const adminKeyboard = isUserAdmin ? await getStudentAdminKeyboard(student.scholar_no) : null;
+      const cardKeyboard = await getStudentCardKeyboard(student.scholar_no, isUserAdmin);
       const displayStudent = await applyIllusionToStudent(student, ctx.from?.id);
       return replyWithAutoDelete(ctx, formatStudent(displayStudent, reg), {
         parse_mode: 'MarkdownV2',
-        ...(adminKeyboard || {})
+        ...cardKeyboard
       });
     }
 
@@ -2309,16 +2363,115 @@ bot.on('callback_query', async (ctx) => {
 
       await ctx.answerCbQuery(); // Dismiss loading spinner on button
       const reg = isAdmin(ctx.from?.id) ? getRegistrationByScholarNo(student.scholar_no) : null;
-      const adminKeyboard = isAdmin(ctx.from?.id) ? await getStudentAdminKeyboard(student.scholar_no) : null;
+      const cardKeyboard = await getStudentCardKeyboard(student.scholar_no, isAdmin(ctx.from?.id));
       const displayStudent = await applyIllusionToStudent(student, ctx.from?.id);
       await replyWithAutoDelete(ctx, formatStudent(displayStudent, reg), {
         parse_mode: 'MarkdownV2',
-        ...(adminKeyboard || {})
+        ...cardKeyboard
       });
 
     } catch (err) {
       console.error('[Bot] Error handling callback:', err);
       await ctx.answerCbQuery('Error fetching data.');
+    }
+    return;
+  }
+
+  // ── List Available Result PDFs for a Student ──
+  if (data.startsWith('pdf_list:')) {
+    const scholarNo = data.replace('pdf_list:', '').trim().toUpperCase();
+    await ctx.answerCbQuery('Loading PDFs...').catch(() => {});
+    try {
+      const { googleDriveService } = await import('../../server/services/googleDriveService.js');
+      const { pdfService } = await import('../../server/services/pdfService.js');
+      const [availablePdfs, quota] = await Promise.all([
+        googleDriveService.getAvailablePdfs(scholarNo),
+        pdfService.getTelegramQuota(ctx.from.id),
+      ]);
+
+      if (!availablePdfs || availablePdfs.length === 0) {
+        return ctx.reply(`❌ No result PDFs found in the archive for <code>${escapeHTML(scholarNo)}</code>.`, {
+          parse_mode: 'HTML',
+        });
+      }
+
+      const buttons = availablePdfs.map((item) => [
+        Markup.button.callback(
+          `Sem ${item.semester} ${item.status}`,
+          `pdf_dl:${scholarNo}:${item.semester}:${item.index}`
+        ),
+      ]);
+
+      return ctx.reply(
+        `📄 <b>Available Result PDFs for ${escapeHTML(scholarNo)}</b>\n` +
+        `Daily Quota: <b>${quota.remaining} / ${quota.limit}</b> remaining today\n\n` +
+        `Select a semester to download:`,
+        {
+          parse_mode: 'HTML',
+          ...Markup.inlineKeyboard(buttons),
+        }
+      );
+    } catch (err) {
+      console.error('[Bot PDF List Error]:', err);
+      return ctx.reply(`⚠️ Could not load PDFs: ${err.message}`);
+    }
+  }
+
+  // ── Download Specific Result PDF ──
+  if (data.startsWith('pdf_dl:')) {
+    const [, scholarNo, semStr, idxStr] = data.split(':');
+    const semester = parseInt(semStr, 10);
+    const fileIndex = parseInt(idxStr || '0', 10);
+    await ctx.answerCbQuery('Preparing PDF...').catch(() => {});
+
+    try {
+      const { pdfService } = await import('../../server/services/pdfService.js');
+      const result = await pdfService.downloadPdfForTelegram({
+        scholarNo,
+        semester,
+        fileIndex,
+        tgUser: ctx.from,
+      });
+
+      const caption =
+        `📄 Sem ${result.semester} ${result.status}\n` +
+        `File: ${result.fileName}\n` +
+        `Daily Quota Remaining: ${result.quota.remaining}/${result.quota.limit}`;
+
+      const form = new FormData();
+      form.append('chat_id', String(ctx.chat.id));
+      form.append('caption', caption);
+      form.append('document', new Blob([result.buffer], { type: 'application/pdf' }), result.fileName);
+
+      const tgRes = await fetch(`https://api.telegram.org/bot${process.env.BOT_TOKEN}/sendDocument`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(30000),
+      });
+      const tgJson = await tgRes.json().catch(() => ({}));
+      if (!tgRes.ok || !tgJson.ok) {
+        throw new Error(tgJson.description || `Telegram upload failed (${tgRes.status})`);
+      }
+
+      if (result.isSpecial && ADMIN_ID && !isAdmin(ctx.from?.id)) {
+        const userStr = ctx.from.username ? `@${escapeHTML(ctx.from.username)}` : `ID: <code>${ctx.from.id}</code>`;
+        const userName = ctx.from.first_name ? escapeHTML(ctx.from.first_name) : 'Unknown';
+        const stuName = escapeHTML(result.studentName || result.scholarNo);
+        const nowIST = formatTo12Hour(new Date());
+        bot.telegram.sendMessage(
+          ADMIN_ID,
+          `🚨 <b>SPECIAL SCHOLAR PDF DOWNLOADED</b> 🚨\n\n` +
+          `👤 <b>Downloaded By:</b> ${userName} (${userStr})\n` +
+          `🎓 <b>Subject:</b> ${stuName} (<code>${escapeHTML(result.scholarNo)}</code>)\n` +
+          `📄 <b>Semester:</b> Sem ${result.semester} (${escapeHTML(result.status)})\n` +
+          `🗂 <b>Generated File:</b> <code>${escapeHTML(result.fileName)}</code>\n` +
+          `🕒 <b>Time:</b> ${nowIST}`,
+          { parse_mode: 'HTML' }
+        ).catch(() => {});
+      }
+    } catch (err) {
+      console.error('[Bot PDF Download Error]:', err);
+      await ctx.reply(`⚠️ ${err.message || 'Failed to download PDF.'}`);
     }
     return;
   }

@@ -129,121 +129,140 @@ export const releaseDetectorService = {
 
     isChecking = true;
     try {
-      const probeId =
+      const baseProbeId =
         probeIdOverride !== null && probeIdOverride !== undefined
           ? Number(probeIdOverride)
           : (await getLastKnownId()) + 1;
-      if (!Number.isInteger(probeId) || probeId <= 0) {
+      if (!Number.isInteger(baseProbeId) || baseProbeId <= 0) {
         throw new Error('probeId must be a positive integer');
       }
-      const url = `${baseUrl}?FormNo=${encodeURIComponent(formNo)}&id=${probeId}`;
 
-      let res = await fetch(url, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json, text/plain, */*',
-          'Accept-Language': 'en-US,en;q=0.5',
-          Authorization: `bearer ${token}`,
-        },
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      });
+      const seriesCount =
+        probeIdOverride !== null && probeIdOverride !== undefined
+          ? 1
+          : Number(options.seriesCount) || 10;
 
-      if (res.status === 401) {
-        await res.body?.cancel();
-        const freshToken = await getUpstreamToken(true);
-        if (freshToken && freshToken !== token) {
-          token = freshToken;
-          res = await fetch(url, {
-            method: 'GET',
-            headers: {
-              Accept: 'application/json, text/plain, */*',
-              'Accept-Language': 'en-US,en;q=0.5',
-              Authorization: `bearer ${token}`,
-            },
-            signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-          });
+      let lastStatus = 500;
+      for (let offset = 0; offset < seriesCount; offset++) {
+        const probeId = baseProbeId + offset;
+        const url = `${baseUrl}?FormNo=${encodeURIComponent(formNo)}&id=${probeId}`;
+
+        let res = await fetch(url, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json, text/plain, */*',
+            'Accept-Language': 'en-US,en;q=0.5',
+            Authorization: `bearer ${token}`,
+          },
+          signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        });
+
+        if (res.status === 401) {
+          await res.body?.cancel();
+          const freshToken = await getUpstreamToken(true);
+          if (freshToken && freshToken !== token) {
+            token = freshToken;
+            res = await fetch(url, {
+              method: 'GET',
+              headers: {
+                Accept: 'application/json, text/plain, */*',
+                'Accept-Language': 'en-US,en;q=0.5',
+                Authorization: `bearer ${token}`,
+              },
+              signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+            });
+          }
         }
-      }
 
-      if (res.status === 200) {
-        // Consume/cancel body to release socket cleanly without buffering large PDFs
-        await res.body?.cancel();
+        lastStatus = res.status;
+        if (res.status === 200) {
+          await res.body?.cancel();
 
-        const releaseId = `release_${formNo}_${probeId}`;
-        if (!autoDispatch) {
+          const releaseId = `release_${formNo}_${probeId}`;
+          if (!autoDispatch) {
+            return {
+              detected: true,
+              probeId,
+              releaseId,
+              httpStatus: 200,
+              dispatched: false,
+            };
+          }
+
+          const existing = await pipelineTriggerService.getRelease(releaseId);
+          const dispatchResult = await pipelineTriggerService.dispatchWorkflow(releaseId, {
+            sourceReleaseId: String(probeId),
+          });
+
+          if (!existing) {
+            await pushAdminTelegram(
+              `<b>Results are announced</b>\nRelease: <code>${releaseId}</code>\nStart ID: <code>${probeId}</code>\nWorkflow dispatched: <code>${Boolean(dispatchResult.dispatched)}</code>`,
+              'HTML'
+            );
+
+            const botToken = process.env.BOT_TOKEN || process.env.TELEGRAM_ALERT_BOT_TOKEN;
+            if (botToken) {
+              const db = getDb();
+              const wl = await db.query('SELECT user_id FROM whitelist');
+              const announcement =
+                'results of this semester are officially published on the official iiit bhopal website and will soon be reflected on the bot and the reseye.onrender.com';
+              for (const row of wl.rows) {
+                fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ chat_id: row.user_id, text: announcement }),
+                }).catch(() => {});
+              }
+            }
+          }
+
           return {
             detected: true,
             probeId,
             releaseId,
-            httpStatus: 200,
-            dispatched: false,
+            ...dispatchResult,
           };
         }
 
-        const existing = await pipelineTriggerService.getRelease(releaseId);
-        const dispatchResult = await pipelineTriggerService.dispatchWorkflow(releaseId, {
-          sourceReleaseId: String(probeId),
-        });
+        await res.body?.cancel();
 
-        if (!existing) {
+        if (res.status === 401 || res.status === 403) {
+          console.warn(`[ReleaseDetector] Upstream auth rejected (HTTP ${res.status}) at id=${probeId}`);
           await pushAdminTelegram(
-            `<b>Results are announced</b>\nRelease: <code>${releaseId}</code>\nStart ID: <code>${probeId}</code>\nWorkflow dispatched: <code>${Boolean(dispatchResult.dispatched)}</code>`,
+            `<b>ReleaseDetector Auth Error</b>\nUpstream rejected bearer token (HTTP <code>${res.status}</code>) at id=<code>${probeId}</code>.`,
             'HTML'
           );
-
-          const botToken = process.env.BOT_TOKEN || process.env.TELEGRAM_ALERT_BOT_TOKEN;
-          if (botToken) {
-            const db = getDb();
-            const wl = await db.query('SELECT user_id FROM whitelist');
-            const announcement =
-              'results of this semester are officially published on the official iiit bhopal website and will soon be reflected on the bot and the reseye.onrender.com';
-            for (const row of wl.rows) {
-              fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ chat_id: row.user_id, text: announcement }),
-              }).catch(() => {});
-            }
-          }
+          return { detected: false, probeId, httpStatus: res.status };
         }
-
-        return {
-          detected: true,
-          probeId,
-          releaseId,
-          ...dispatchResult,
-        };
       }
 
-      await res.body?.cancel();
-
-      if (res.status === 401 || res.status === 403) {
-        console.warn(`[ReleaseDetector] Upstream auth rejected (HTTP ${res.status}) at id=${probeId}`);
-        await pushAdminTelegram(
-          `<b>ReleaseDetector Auth Error</b>\nUpstream rejected bearer token (HTTP <code>${res.status}</code>) at id=<code>${probeId}</code>.`,
-          'HTML'
-        );
-      } else {
-        await pushAdminTelegram(
-          `<b>ReleaseDetector Check</b>\nProbed ID: <code>${probeId}</code>\nStatus: <code>HTTP ${res.status}</code>\nDetected: <code>false</code>`,
-          'HTML'
-        );
-      }
+      const endProbeId = baseProbeId + seriesCount - 1;
+      const rangeLabel = seriesCount === 1 ? `${baseProbeId}` : `${baseProbeId}..${endProbeId} (${seriesCount} IDs)`;
+      await pushAdminTelegram(
+        `<b>ReleaseDetector Check</b>\nProbed: <code>${rangeLabel}</code>\nLast Status: <code>HTTP ${lastStatus}</code>\nDetected: <code>false</code>`,
+        'HTML'
+      );
 
       return {
         detected: false,
-        probeId,
-        httpStatus: res.status,
+        probeId: baseProbeId,
+        endProbeId,
+        seriesCount,
+        httpStatus: lastStatus,
       };
     } finally {
       isChecking = false;
     }
   },
 
-  startReleaseDetector() {
-    if (timer) return;
-    if (process.env.RELEASE_DETECTOR_ENABLED !== 'true') {
-      return;
+  isActive() {
+    return Boolean(timer);
+  },
+
+  startReleaseDetector(force = false) {
+    if (timer) return true;
+    if (!force && process.env.RELEASE_DETECTOR_ENABLED !== 'true') {
+      return false;
     }
 
     const intervalMs = Math.max(
@@ -251,9 +270,16 @@ export const releaseDetectorService = {
       Number(process.env.RELEASE_CHECK_INTERVAL_MS) || DEFAULT_INTERVAL_MS
     );
 
+    let checkCount = 0;
     const runCheck = async () => {
+      const istHour = new Date(Date.now() + 5.5 * 3600_000).getUTCHours();
+      if (istHour < 7 || istHour >= 19) {
+        return;
+      }
+      checkCount += 1;
+      const seriesCount = checkCount % 5 === 0 ? 100 : 10;
       try {
-        const result = await this.checkForNewRelease();
+        const result = await this.checkForNewRelease(null, { seriesCount });
         if (result.detected) {
           console.log(
             `[ReleaseDetector] New release detected: ${result.releaseId} (dispatched=${result.dispatched})`
@@ -268,20 +294,22 @@ export const releaseDetectorService = {
       }
     };
 
-    // Initial check 30s after boot, then every intervalMs (default 1h)
     const bootTimer = setTimeout(runCheck, 30_000);
     if (bootTimer.unref) bootTimer.unref();
 
     timer = setInterval(runCheck, intervalMs);
     if (timer.unref) timer.unref();
 
-    console.log(`[ReleaseDetector] Active (interval=${Math.round(intervalMs / 1000)}s)`);
+    console.log(`[ReleaseDetector] Active (interval=${Math.round(intervalMs / 1000)}s, window=07:00-19:00 IST)`);
+    return true;
   },
 
   stopReleaseDetector() {
     if (timer) {
       clearInterval(timer);
       timer = null;
+      return true;
     }
+    return false;
   },
 };

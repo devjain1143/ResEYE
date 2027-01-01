@@ -5,16 +5,16 @@ export function requireTurnstile(expectedAction) {
     const rawSecret = process.env.TURNSTILE_SECRET_KEY || '';
     const secret = rawSecret.replace(/^["']|["']$/g, '').trim();
 
-    // Development / test bypass if secret is not set, test key, or test token passed
+    // Development / test bypass if secret is not set, test key, or test token passed (never in production)
     const token = req.body?.turnstileToken || req.headers['x-turnstile-token'];
+    const isProd = process.env.NODE_ENV === 'production';
     if (
       process.env.BYPASS_TURNSTILE === 'true' ||
       !secret ||
       secret === 'dummy' ||
       secret === 'test' ||
       secret.startsWith('1x') ||
-      token === 'dummy' ||
-      token?.startsWith('1x') ||
+      (!isProd && (token === 'dummy' || token?.startsWith('1x'))) ||
       process.env.NODE_ENV === 'test'
     ) {
       return next();

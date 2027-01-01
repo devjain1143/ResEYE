@@ -22,7 +22,7 @@ router.get('/', async (req, res, next) => {
 
 router.patch('/', async (req, res, next) => {
   try {
-    const { signup_mode, ai_daily_limit, ai_burst_per_min, lookup_daily_limit } = req.body;
+    const { signup_mode, ai_daily_limit, ai_burst_per_min, lookup_daily_limit, pdf_daily_limit } = req.body;
     const updates = {};
 
     if (signup_mode !== undefined) {
@@ -54,6 +54,14 @@ router.patch('/', async (req, res, next) => {
         return res.status(400).json({ success: false, message: 'Invalid lookup daily limit.' });
       }
       updates.lookup_daily_limit = num;
+    }
+
+    if (pdf_daily_limit !== undefined) {
+      const num = parseInt(pdf_daily_limit, 10);
+      if (isNaN(num) || num < 1) {
+        return res.status(400).json({ success: false, message: 'Invalid PDF daily limit.' });
+      }
+      updates.pdf_daily_limit = num;
     }
 
     if (Object.keys(updates).length === 0) {
