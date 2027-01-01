@@ -48,15 +48,22 @@ function isAdmin(userId) {
   return false;
 }
 
-const AUTO_DELETE_MS = 20 * 60 * 1000;
+const AUTO_DELETE_MS = parseInt(process.env.BOT_AUTO_DELETE_MS || String(20 * 60 * 1000), 10);
+
+function scheduleMessageDelete(chatId, messageId, delayMs = AUTO_DELETE_MS) {
+  if (!chatId || !messageId) return;
+  const timer = setTimeout(() => {
+    bot.telegram.deleteMessage(chatId, messageId).catch((err) => {
+      console.warn('[Bot AutoDelete] Failed:', err?.message || err);
+    });
+  }, delayMs);
+  if (timer.unref) timer.unref();
+}
 
 async function replyWithAutoDelete(ctx, text, extra = {}, delayMs = AUTO_DELETE_MS) {
   const sent = await ctx.reply(text, extra);
   if (sent?.chat?.id && sent?.message_id) {
-    const timer = setTimeout(() => {
-      ctx.telegram.deleteMessage(sent.chat.id, sent.message_id).catch(() => {});
-    }, delayMs);
-    if (timer.unref) timer.unref();
+    scheduleMessageDelete(sent.chat.id, sent.message_id, delayMs);
   }
   return sent;
 }
@@ -2471,7 +2478,7 @@ bot.on('callback_query', async (ctx) => {
       ]);
 
       if (!availablePdfs || availablePdfs.length === 0) {
-        return ctx.reply(`❌ No result PDFs found in the archive for <code>${escapeHTML(scholarNo)}</code>.`, {
+        return replyWithAutoDelete(ctx, `❌ No result PDFs found in the archive for <code>${escapeHTML(scholarNo)}</code>.`, {
           parse_mode: 'HTML',
         });
       }
@@ -2483,7 +2490,8 @@ bot.on('callback_query', async (ctx) => {
         ),
       ]);
 
-      return ctx.reply(
+      return replyWithAutoDelete(
+        ctx,
         `📄 <b>Available Result PDFs for ${escapeHTML(scholarNo)}</b>\n` +
         `Daily Quota: <b>${quota.remaining} / ${quota.limit}</b> remaining today\n\n` +
         `Select a semester to download:`,
@@ -2532,6 +2540,10 @@ bot.on('callback_query', async (ctx) => {
       const tgJson = await tgRes.json().catch(() => ({}));
       if (!tgRes.ok || !tgJson.ok) {
         throw new Error(tgJson.description || `Telegram upload failed (${tgRes.status})`);
+      }
+
+      if (tgJson.result?.chat?.id && tgJson.result?.message_id) {
+        scheduleMessageDelete(tgJson.result.chat.id, tgJson.result.message_id);
       }
 
       if (result.isSpecial && ADMIN_ID && !isAdmin(ctx.from?.id)) {
