@@ -11,6 +11,7 @@ const ADMIN_CHANNELS = [
   { path: '/admin/alerts', ch: 'CH 05', label: 'INCIDENTS', section: 'SECURITY', desc: 'Security Alert Queue', hasBadge: true },
   { path: '/admin/history', ch: 'CH 06', label: 'SEARCH-LOGS', section: 'ARCHIVE', desc: 'Operator Queries' },
   { path: '/admin/ai-history', ch: 'CH 07', label: 'INTEL-LOGS', section: 'ARCHIVE', desc: 'Neural Speech' },
+  { path: '/admin/pdf-history', ch: 'CH 16', label: 'PDF-LOGS', section: 'ARCHIVE', desc: 'Result PDF Downloads' },
   { path: '/admin/feedback', ch: 'CH 08', label: 'GROUND-TRUTH', section: 'ARCHIVE', desc: 'Subject Reports' },
   { path: '/admin/announcements', ch: 'CH 09', label: 'BROADCASTS', section: 'OPERATIONS', desc: 'OSD Dispatches' },
   { path: '/admin/registration', ch: 'CH 10', label: 'ROSTERS', section: 'OPERATIONS', desc: 'Master Datasets' },

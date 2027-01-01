@@ -514,6 +514,7 @@ function getHistoryFilterKeyboard() {
     ],
     [
       Markup.button.callback('🤖 AI Question History', 'his_ai_menu'),
+      Markup.button.callback('📄 PDF Download History', 'his_pdf_menu'),
     ],
   ]);
 }
@@ -800,6 +801,68 @@ async function renderUserAiHistoryPage(ctx, targetUserId, page = 1, isEdit = fal
   }
 }
 
+async function renderPdfHistoryPage(ctx, range = 'all', page = 1, search = '', isEdit = false) {
+  try {
+    const { pdfService } = await import('../../server/services/pdfService.js');
+    const data = await pdfService.getDownloadHistory({
+      range,
+      search,
+      page,
+      pageSize: 10,
+    });
+
+    const title = search
+      ? `📄 <b>PDF Download History ("${escapeHTML(search)}")</b>`
+      : `📄 <b>PDF Download History (${escapeHTML(range.toUpperCase())})</b>`;
+
+    let text = `${title}\nTotal: <b>${data.total}</b> | Page ${data.page}/${data.totalPages}\n\n`;
+
+    if (data.results.length === 0) {
+      text += '<i>No PDF downloads recorded for this filter.</i>';
+    } else {
+      for (const row of data.results) {
+        const actor =
+          row.source === 'BOT'
+            ? `${escapeHTML(row.tg_first_name || 'TG')} (${row.tg_username ? '@' + escapeHTML(row.tg_username) : row.tg_user_id})`
+            : `${escapeHTML(row.web_username || row.web_user_id || 'Web')}`;
+        const ts = row.downloaded_at ? formatTo12Hour(new Date(row.downloaded_at)) : '-';
+        const stu = row.student_name ? `${escapeHTML(row.student_name)} (<code>${escapeHTML(row.scholar_no)}</code>)` : `<code>${escapeHTML(row.scholar_no)}</code>`;
+        text += `• <b>[${escapeHTML(row.source || 'WEB')}]</b> ${actor}\n`;
+        text += `  ↳ ${stu} — Sem ${row.semester} ${escapeHTML(row.status || '')}\n`;
+        text += `  ↳ <code>${escapeHTML(row.random_name)}.pdf</code> • ${ts}\n\n`;
+      }
+    }
+
+    const filterRow = ['today', 'week', 'month', 'all'].map((r) =>
+      Markup.button.callback(r === range ? `• ${r.toUpperCase()} •` : r.toUpperCase(), `pdfhis:${r}:1`)
+    );
+    const navRow = [];
+    if (data.page > 1) navRow.push(Markup.button.callback('⬅️ Prev', `pdfhis:${range}:${data.page - 1}`));
+    if (data.page < data.totalPages) navRow.push(Markup.button.callback('Next ➡️', `pdfhis:${range}:${data.page + 1}`));
+
+    const rows = [filterRow];
+    if (navRow.length > 0) rows.push(navRow);
+    rows.push([Markup.button.callback('🔙 Search History Menu', 'his_menu')]);
+    const keyboard = Markup.inlineKeyboard(rows);
+
+    if (isEdit) {
+      return ctx.editMessageText(text, { parse_mode: 'HTML', ...keyboard });
+    }
+    return ctx.reply(text, { parse_mode: 'HTML', ...keyboard });
+  } catch (err) {
+    console.error('[Bot PDF History Error]:', err);
+    return ctx.reply(`⚠️ Failed to load PDF history: ${err.message}`);
+  }
+}
+
+bot.command(['pdfhis', 'pdfhistory'], async (ctx) => {
+  if (!isAdmin(ctx.from?.id)) {
+    return ctx.reply('🚫 Unauthorized. Only the administrator can run this command.');
+  }
+  const args = ctx.message.text.split(/\s+/).slice(1).join(' ').trim();
+  return renderPdfHistoryPage(ctx, 'all', 1, args, false);
+});
+
 bot.command('his', async (ctx) => {
   const userId = ctx.from?.id;
   if (userId !== ADMIN_ID) {
@@ -808,6 +871,9 @@ bot.command('his', async (ctx) => {
 
   const args = ctx.message.text.split(/\s+/);
   if (args.length > 1 && args[1].trim()) {
+    if (args[1].toLowerCase() === 'pdf') {
+      return renderPdfHistoryPage(ctx, 'all', 1, args.slice(2).join(' ').trim(), false);
+    }
     if (args[1].toLowerCase() === 'ai') {
       if (args.length > 2 && args[2].trim()) {
         const targetUserId = parseInt(args[2].trim(), 10);
@@ -2375,6 +2441,21 @@ bot.on('callback_query', async (ctx) => {
       await ctx.answerCbQuery('Error fetching data.');
     }
     return;
+  }
+
+  // ── Admin PDF Download History Menu ──
+  if (data === 'his_pdf_menu') {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    await ctx.answerCbQuery().catch(() => {});
+    return renderPdfHistoryPage(ctx, 'all', 1, '', true);
+  }
+
+  // ── Admin PDF Download History Pagination ──
+  if (data.startsWith('pdfhis:')) {
+    if (!isAdmin(ctx.from?.id)) return ctx.answerCbQuery('🚫 Admin only.');
+    const [, range, pageStr] = data.split(':');
+    await ctx.answerCbQuery().catch(() => {});
+    return renderPdfHistoryPage(ctx, range || 'all', parseInt(pageStr, 10) || 1, '', true);
   }
 
   // ── List Available Result PDFs for a Student ──

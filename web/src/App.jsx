@@ -25,6 +25,7 @@ const PinnedMonitors = React.lazy(() => import('./pages/admin/PinnedMonitors'));
 const Alerts = React.lazy(() => import('./pages/admin/Alerts'));
 const SearchHistory = React.lazy(() => import('./pages/admin/SearchHistory'));
 const AiHistory = React.lazy(() => import('./pages/admin/AiHistory'));
+const PdfHistory = React.lazy(() => import('./pages/admin/PdfHistory'));
 const Feedback = React.lazy(() => import('./pages/admin/Feedback'));
 const Announcements = React.lazy(() => import('./pages/admin/Announcements'));
 const Registration = React.lazy(() => import('./pages/admin/Registration'));
@@ -252,6 +253,7 @@ export default function App() {
             <Route path="alerts" element={<Alerts />} />
             <Route path="history" element={<SearchHistory />} />
             <Route path="ai-history" element={<AiHistory />} />
+            <Route path="pdf-history" element={<PdfHistory />} />
             <Route path="feedback" element={<Feedback />} />
             <Route path="announcements" element={<Announcements />} />
             <Route path="registration" element={<Registration />} />

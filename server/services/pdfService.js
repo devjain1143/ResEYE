@@ -461,4 +461,66 @@ export const pdfService = {
       quota: updatedQuota,
     };
   },
+
+  async getDownloadHistory({ range = 'all', source = 'all', search = '', page = 1, pageSize = 30 } = {}) {
+    const db = getDb();
+    const limit = Math.min(100, Math.max(1, parseInt(pageSize, 10) || 30));
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const offset = (pageNum - 1) * limit;
+
+    const conditions = ['p.downloaded_at IS NOT NULL'];
+    const params = [];
+
+    if (range === 'today') {
+      conditions.push(`p.downloaded_at >= NOW() - INTERVAL '24 hours'`);
+    } else if (range === 'week') {
+      conditions.push(`p.downloaded_at >= NOW() - INTERVAL '7 days'`);
+    } else if (range === 'month') {
+      conditions.push(`p.downloaded_at >= NOW() - INTERVAL '30 days'`);
+    }
+
+    if (source === 'WEB' || source === 'BOT') {
+      params.push(source);
+      conditions.push(`p.source = $${params.length}`);
+    }
+
+    if (search && search.trim()) {
+      params.push(`%${search.trim().toUpperCase()}%`);
+      const pIdx = `$${params.length}`;
+      conditions.push(
+        `(UPPER(p.scholar_no) LIKE ${pIdx} OR UPPER(COALESCE(p.student_name, '')) LIKE ${pIdx} OR UPPER(COALESCE(u.username, '')) LIKE ${pIdx} OR UPPER(COALESCE(u.email, '')) LIKE ${pIdx} OR UPPER(COALESCE(p.tg_username, '')) LIKE ${pIdx} OR UPPER(COALESCE(p.tg_first_name, '')) LIKE ${pIdx} OR CAST(COALESCE(p.tg_user_id, 0) AS TEXT) LIKE ${pIdx})`
+      );
+    }
+
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+
+    const countRes = await db.query(
+      `SELECT COUNT(*) AS count
+       FROM pdf_downloads p
+       LEFT JOIN auth."User" u ON u.id = p.web_user_id
+       ${whereClause}`,
+      params
+    );
+    const total = parseInt(countRes.rows[0]?.count || '0', 10);
+
+    params.push(limit, offset);
+    const rowsRes = await db.query(
+      `SELECT p.id, p.source, p.web_user_id, p.tg_user_id, p.tg_username, p.tg_first_name,
+              p.scholar_no, p.student_name, p.semester, p.status, p.random_name, p.downloaded_at,
+              u.username AS web_username, u.email AS web_email
+       FROM pdf_downloads p
+       LEFT JOIN auth."User" u ON u.id = p.web_user_id
+       ${whereClause}
+       ORDER BY p.downloaded_at DESC
+       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params
+    );
+
+    return {
+      results: rowsRes.rows,
+      total,
+      page: pageNum,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    };
+  },
 };
