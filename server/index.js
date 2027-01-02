@@ -12,6 +12,7 @@ dotenv.config({ override: true });
 import { initSchema, getDb } from './core/db.js';
 import { initIllusionCache } from './services/illusionService.js';
 import { googleDriveService } from './services/googleDriveService.js';
+import { backupService } from './services/backupService.js';
 import { releaseDetectorService } from './services/releaseDetectorService.js';
 import { loadRegistrationData, getRegistrationByScholarNo, searchRegistrationByName } from './core/registration.js';
 import passport from './kit/passport.js';
@@ -205,6 +206,7 @@ async function startServer() {
       if (googleDriveService.isConfigured()) {
         googleDriveService.getIndex().catch((e) => console.warn('[Drive] Warmup notice:', e.message));
       }
+      backupService.startDailyBackupScheduler();
     });
   } catch (err) {
     console.error('[ResEYE] Fatal startup failure:', err);

@@ -120,7 +120,7 @@ export default function PdfHistory() {
             <tr className="border-b border-white/20 text-white/50">
               <th className="p-3">TIME</th>
               <th className="p-3">SOURCE</th>
-              <th className="p-3">DOWNLOADED BY</th>
+              <th className="p-3">OPERATOR / USER ID</th>
               <th className="p-3">SCHOLAR / SUBJECT</th>
               <th className="p-3">SEMESTER</th>
               <th className="p-3">GENERATED FILE</th>
@@ -141,10 +141,10 @@ export default function PdfHistory() {
               </tr>
             ) : (
               data.results.map((row) => {
-                const actor =
-                  row.source === 'BOT'
-                    ? `${row.tg_first_name || 'TG User'} (${row.tg_username ? `@${row.tg_username}` : row.tg_user_id})`
-                    : `${row.web_username || row.web_user_id || 'Web User'}${row.web_email ? ` (${row.web_email})` : ''}`;
+                const name = row.operator_name || (row.source === 'BOT' ? (row.tg_first_name || 'Bot User') : (row.web_username || 'ResEYE User'));
+                const badge = row.source === 'BOT'
+                  ? (row.operator_identifier || (row.tg_username ? `@${row.tg_username}` : row.tg_user_id))
+                  : (row.operator_scholar_no || row.operator_identifier || row.web_user_id);
 
                 return (
                   <tr key={row.id} className="border-b border-white/10 hover:bg-white/5">
@@ -156,7 +156,10 @@ export default function PdfHistory() {
                         {row.source || 'WEB'}
                       </span>
                     </td>
-                    <td className="p-3 text-white">{actor}</td>
+                    <td className="p-3 text-white">
+                      <span className="font-bold">{name}</span>
+                      {badge && <span className="text-white/50 ml-1.5">({badge})</span>}
+                    </td>
                     <td className="p-3">
                       <div className="text-white font-bold">{row.scholar_no}</div>
                       {row.student_name && (

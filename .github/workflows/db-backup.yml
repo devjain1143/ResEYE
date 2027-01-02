@@ -1,0 +1,24 @@
+name: Daily Database Backup (4:00 AM IST)
+
+on:
+  schedule:
+    # 22:30 UTC == 04:00 AM IST
+    - cron: '30 22 * * *'
+  workflow_dispatch:
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci --omit=dev
+      - name: Run DB Backup Sync
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RESBOT_DATABASE_URL: ${{ secrets.RESBOT_DATABASE_URL }}
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: node scripts/backup_db.js

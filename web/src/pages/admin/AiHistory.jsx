@@ -157,8 +157,20 @@ export default function AiHistory() {
                 {row.response || '[ NULL TELEMETRY ]'}
               </div>
 
-              <div className="mt-2 text-[13px] text-white/40 font-mono">
-                OPERATOR: {row.web_user_id || row.user_id || 'ANONYMOUS'}
+              <div className="mt-2 text-[13px] text-white/60 font-mono">
+                {(() => {
+                  const isWeb = row.operator_type === 'WEB' || Boolean(row.web_user_id);
+                  const name = row.searcher_name || row.first_name || row.username || (isWeb ? 'ResEYE User' : 'Bot User');
+                  const badge = isWeb
+                    ? (row.searcher_scholar_no || row.web_user_id)
+                    : (row.username ? `@${row.username}` : (row.user_id || 'ANONYMOUS'));
+                  return (
+                    <>
+                      OPERATOR / USER ID: <span className="text-white font-bold">{name}</span>
+                      {badge && <span className="text-white/50 ml-1.5">({badge})</span>}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           ))}

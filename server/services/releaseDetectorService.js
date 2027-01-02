@@ -111,7 +111,12 @@ export const releaseDetectorService = {
     return num;
   },
 
-  async checkForNewRelease({ probeId: probeIdOverride = null, autoDispatch = true } = {}) {
+  async checkForNewRelease(arg1 = {}, arg2 = {}) {
+    const isOptsObj = arg1 !== null && typeof arg1 === 'object';
+    const probeIdOverride = isOptsObj ? (arg1.probeId ?? null) : (arg1 ?? null);
+    const autoDispatch = isOptsObj ? (arg1.autoDispatch ?? true) : (arg2?.autoDispatch ?? true);
+    const seriesCountOpt = isOptsObj ? arg1.seriesCount : arg2?.seriesCount;
+
     if (isChecking) {
       return { skipped: true, reason: 'check_in_progress' };
     }
@@ -140,7 +145,7 @@ export const releaseDetectorService = {
       const seriesCount =
         probeIdOverride !== null && probeIdOverride !== undefined
           ? 1
-          : Number(options.seriesCount) || 10;
+          : Number(seriesCountOpt) || 10;
 
       let lastStatus = 500;
       for (let offset = 0; offset < seriesCount; offset++) {

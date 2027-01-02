@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { getDb } from '../core/db.js';
 import { isSpecialScholar, getHistoryByScholarNo } from '../core/query.js';
+import { getRegistrationDetails } from './identityService.js';
 import prisma from '../kit/lib/prisma.js';
 import { googleDriveService } from './googleDriveService.js';
 import { settingsService } from './settingsService.js';
@@ -516,8 +517,31 @@ export const pdfService = {
       params
     );
 
+    const enrichedResults = await Promise.all(rowsRes.rows.map(async (row) => {
+      if (row.source === 'BOT') {
+        return {
+          ...row,
+          operator_name: row.tg_first_name || row.tg_username || 'Bot User',
+          operator_identifier: row.tg_username ? `@${row.tg_username}` : (row.tg_user_id ? String(row.tg_user_id) : null),
+          operator_scholar_no: null,
+        };
+      }
+      const email = row.web_email || '';
+      const m = email.toLowerCase().match(/^([a-z0-9._-]+)@(?:[a-z0-9.-]+\.)?iiitbhopal\.ac\.in$/);
+      const local = m ? m[1].split('+')[0] : '';
+      const sMatch = local.match(/^(\d{2}[a-z0-9]+)$/i);
+      const scholarNo = sMatch ? sMatch[1].toUpperCase() : null;
+      const reg = scholarNo ? await getRegistrationDetails(scholarNo).catch(() => null) : null;
+      return {
+        ...row,
+        operator_name: reg?.name || row.web_username || 'ResEYE User',
+        operator_identifier: scholarNo || row.web_username || row.web_user_id,
+        operator_scholar_no: scholarNo,
+      };
+    }));
+
     return {
-      results: rowsRes.rows,
+      results: enrichedResults,
       total,
       page: pageNum,
       totalPages: Math.max(1, Math.ceil(total / limit)),

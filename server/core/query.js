@@ -279,6 +279,42 @@ export async function logSearch({ user = null, webUserId = null, student }) {
   }
 }
 
+async function enrichOperatorRows(db, rows, isAdmin) {
+  if (!isAdmin || !rows.length) return rows;
+
+  const userMap = new Map();
+  const distinctWebUserIds = [...new Set(rows.map(r => r.web_user_id).filter(Boolean))];
+  if (distinctWebUserIds.length > 0) {
+    try {
+      const uRes = await db.query(
+        'SELECT id, username, email FROM auth."User" WHERE id = ANY($1)',
+        [distinctWebUserIds]
+      );
+      for (const u of uRes.rows) {
+        userMap.set(u.id, u);
+      }
+    } catch (e) {
+      console.warn('[Query] Error fetching userMap for history:', e.message);
+    }
+  }
+
+  return Promise.all(rows.map(async (row) => {
+    const authUser = row.web_user_id ? userMap.get(row.web_user_id) : null;
+    const isWebUser = Boolean(row.web_user_id || authUser);
+    const searcherEmail = authUser?.email || (row.username?.includes('@') ? row.username : null);
+    const searcherScholarNo = isWebUser ? (extractScholarNo(searcherEmail) || extractScholarNo(row.username)) : null;
+    const reg = searcherScholarNo ? await getRegistrationDetails(searcherScholarNo) : null;
+
+    return {
+      ...row,
+      operator_type: isWebUser ? 'WEB' : 'BOT',
+      searcher_scholar_no: searcherScholarNo || null,
+      searcher_name: reg?.name || authUser?.username || row.first_name || row.username || (isWebUser ? 'ResEYE User' : 'Bot User'),
+      searcher_email: searcherEmail || null,
+    };
+  }));
+}
+
 export async function getSearchHistory({ range = 'all', userId = null, webUserId = null, page = 1, pageSize = 30, isAdmin = false } = {}) {
   const db = getDb();
   const conditions = [];
@@ -328,25 +364,7 @@ export async function getSearchHistory({ range = 'all', userId = null, webUserId
     LIMIT $${limitIdx} OFFSET $${offsetIdx}
   `, params);
 
-  const userMap = new Map();
-  if (isAdmin) {
-    const distinctWebUserIds = [...new Set(dataRes.rows.map(r => r.web_user_id).filter(Boolean))];
-    if (distinctWebUserIds.length > 0) {
-      try {
-        const uRes = await db.query(
-          'SELECT id, username, email FROM auth."User" WHERE id = ANY($1)',
-          [distinctWebUserIds]
-        );
-        for (const u of uRes.rows) {
-          userMap.set(u.id, u);
-        }
-      } catch (e) {
-        console.warn('[Query] Error fetching userMap for history:', e.message);
-      }
-    }
-  }
-
-  const results = await Promise.all(dataRes.rows.map(async (row) => {
+  const decryptedRows = dataRes.rows.map((row) => {
     let student_name = row.student_name;
     if (row.student_name_enc) {
       try {
@@ -357,25 +375,10 @@ export async function getSearchHistory({ range = 'all', userId = null, webUserId
     }
     const clean = { ...row, student_name };
     delete clean.student_name_enc;
-
-    if (isAdmin) {
-      const authUser = row.web_user_id ? userMap.get(row.web_user_id) : null;
-      const searcherEmail = authUser?.email || (row.username?.includes('@') ? row.username : null);
-      const searcherScholarNo = extractScholarNo(searcherEmail) || extractScholarNo(row.username);
-      let reg = null;
-      if (searcherScholarNo) {
-        reg = await getRegistrationDetails(searcherScholarNo);
-      }
-      clean.searcher_scholar_no = searcherScholarNo || null;
-      clean.searcher_name = reg?.name || authUser?.username || row.first_name || row.username || 'User';
-      clean.searcher_email = searcherEmail || null;
-    } else {
-      delete clean.searcher_scholar_no;
-      delete clean.searcher_name;
-      delete clean.searcher_email;
-    }
     return clean;
-  }));
+  });
+
+  const results = await enrichOperatorRows(db, decryptedRows, isAdmin);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   return { results, total, page, totalPages };
@@ -482,7 +485,7 @@ export async function logAiQuery({
   return res.rows[0] || null;
 }
 
-export async function getAiHistoryByFilter({ range = 'all', userId = null, webUserId = null, rating = null, page = 1, pageSize = 20 } = {}) {
+export async function getAiHistoryByFilter({ range = 'all', userId = null, webUserId = null, rating = null, page = 1, pageSize = 20, isAdmin = false } = {}) {
   const db = getDb();
   const conditions = [];
   const params = [];
@@ -537,7 +540,7 @@ export async function getAiHistoryByFilter({ range = 'all', userId = null, webUs
     LIMIT $${limitIdx} OFFSET $${offsetIdx}
   `, params);
 
-  const results = dataRes.rows.map(row => {
+  const decryptedRows = dataRes.rows.map(row => {
     let query_text = row.query_text;
     if (row.query_text_enc) {
       try {
@@ -550,6 +553,8 @@ export async function getAiHistoryByFilter({ range = 'all', userId = null, webUs
     delete clean.query_text_enc;
     return clean;
   });
+
+  const results = await enrichOperatorRows(db, decryptedRows, isAdmin);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   return { results, total, page, totalPages };

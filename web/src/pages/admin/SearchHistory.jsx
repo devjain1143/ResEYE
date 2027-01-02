@@ -132,19 +132,23 @@ export default function SearchHistory() {
                     {row.student_name || '--'}
                   </td>
                   <td className="p-3">
-                    {row.searcher_name && row.searcher_name !== 'User' ? (
-                      <div>
-                        <span className="text-white font-bold">{row.searcher_name}</span>
-                        {row.searcher_scholar_no && (
-                          <span className="text-white/50 ml-1.5 font-mono">({row.searcher_scholar_no})</span>
-                        )}
-                        {row.username && row.username !== row.searcher_scholar_no && (
-                          <span className="text-white/30 text-[10px] block font-mono">@{row.username}</span>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="text-white/50">{row.username || row.web_user_id || row.user_id || 'ANONYMOUS'}</span>
-                    )}
+                    {(() => {
+                      const isWeb = row.operator_type === 'WEB' || Boolean(row.web_user_id);
+                      const name = row.searcher_name && row.searcher_name !== 'User'
+                        ? row.searcher_name
+                        : (row.first_name || row.username || (isWeb ? 'ResEYE User' : 'Bot User'));
+                      const badge = isWeb
+                        ? (row.searcher_scholar_no || row.web_user_id)
+                        : (row.username ? `@${row.username}` : (row.user_id || 'ANONYMOUS'));
+                      return (
+                        <div>
+                          <span className="text-white font-bold">{name}</span>
+                          {badge && (
+                            <span className="text-white/50 ml-1.5 font-mono">({badge})</span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))}

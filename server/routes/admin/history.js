@@ -35,7 +35,8 @@ router.get('/ai-history', async (req, res, next) => {
       userId,
       rating,
       page: parseInt(page, 10) || 1,
-      pageSize: parseInt(pageSize, 10) || 30
+      pageSize: parseInt(pageSize, 10) || 30,
+      isAdmin: true
     });
     res.json({ success: true, data: result });
   } catch (err) {
